@@ -709,14 +709,20 @@ public class CotizacionService {
      * criterio que antes se multiplicaban factorGeneral*factorLinea. Los campos/columnas siguen
      * llamandose porcentajeDescuento/porcentajeDescuentoLinea (mismo campo, ver validarDescuento),
      * solo cambio la formula que se les aplica. */
+    /** Redondea el precio unitario CON margen a centavos antes de multiplicar por volumen (no al
+     * reves) -- si se redondeara solo el total final, el precio unitario mostrado en el frontend
+     * (derivado de total/volumen, tambien redondeado a centavos para mostrarse) podia no
+     * reproducir ese mismo total al multiplicarlo de vuelta (ej. $2,352.50/m3 x 5 m3 = $11,762.50
+     * en pantalla, pero el total guardado daba $11,762.48 -- reportado por el usuario 2026-11-30).
+     * Rondando primero el unitario, "precio unitario x volumen" siempre cuadra con el total. */
     private BigDecimal precioConMargen(BigDecimal precioUnitario, BigDecimal volumen, BigDecimal margen, BigDecimal margenLinea) {
         BigDecimal divisorGeneral = BigDecimal.ONE.subtract(margen.divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP));
         BigDecimal divisorLinea = BigDecimal.ONE.subtract(margenLinea.divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP));
-        return precioUnitario
+        BigDecimal precioUnitarioConMargen = precioUnitario
                 .divide(divisorGeneral, 10, RoundingMode.HALF_UP)
                 .divide(divisorLinea, 10, RoundingMode.HALF_UP)
-                .multiply(volumen)
                 .setScale(2, RoundingMode.HALF_UP);
+        return precioUnitarioConMargen.multiply(volumen).setScale(2, RoundingMode.HALF_UP);
     }
 
     /** "Cuantos m3 en total esta solicitando el cliente" = solo lineas de producto (bombeo/flete_vacio son cargos, no concreto). */

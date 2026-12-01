@@ -37,7 +37,7 @@ public class PedidoController {
     @GetMapping
     @Operation(summary = "Buscar pedidos por cliente, planta, asesor, estatus general o folio (q, coincidencia parcial). "
             + "desde/hasta filtran por fechaProgramada (para el informe de pedidos y ventas por periodo de Direccion). "
-            + "tipoServicio (directo|bomba) para encontrar pedidos de renta/bombeo, ej. al dar de alta un arrendamiento de bomba.")
+            + "tipoServicio (directo|bomba|olla) para encontrar pedidos de renta, ej. al dar de alta un arrendamiento de bomba u olla.")
     public List<PedidoResponse> listar(@RequestParam(required = false) Long clienteId,
                                         @RequestParam(required = false) String estatusGeneral,
                                         @RequestParam(required = false) String q,
