@@ -7,6 +7,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import mx.fnconcretos.comercial.dto.request.AjustarVolumenPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarProductoPedidoRequest;
+import mx.fnconcretos.comercial.dto.request.PedidoDirectoRequest;
 import mx.fnconcretos.comercial.dto.request.PedidoUpdateRequest;
 import mx.fnconcretos.comercial.dto.request.RegistrarEntregaRequest;
 import mx.fnconcretos.comercial.dto.response.AvancePedidoResponse;
@@ -15,8 +16,10 @@ import mx.fnconcretos.comercial.dto.response.PedidoResponse;
 import mx.fnconcretos.comercial.dto.response.WhatsAppEnvioResponse;
 import mx.fnconcretos.comercial.security.JwtPrincipal;
 import mx.fnconcretos.comercial.service.BitacoraService;
+import mx.fnconcretos.comercial.service.CotizacionService;
 import mx.fnconcretos.comercial.service.PedidoService;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -33,6 +36,18 @@ public class PedidoController {
 
     private final PedidoService pedidoService;
     private final BitacoraService bitacoraService;
+    private final CotizacionService cotizacionService;
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Crear un pedido directo, sin pasar por una cotizacion previa. Si se manda cotizacionId, "
+            + "toma cliente/obra/planta/lineas/precios de esa cotizacion (igual que /cotizaciones/{id}/convertir-pedido); "
+            + "si se omite, captura cliente/planta/lineas con precio manual (sin el motor de margen/flete automatico "
+            + "de Cotizacion).")
+    public PedidoResponse crearDirecto(@Valid @RequestBody PedidoDirectoRequest request, @AuthenticationPrincipal JwtPrincipal principal,
+                                        @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
+        return cotizacionService.crearPedidoDirecto(request, principal, authorization);
+    }
 
     @GetMapping
     @Operation(summary = "Buscar pedidos por cliente, planta, asesor, estatus general o folio (q, coincidencia parcial). "

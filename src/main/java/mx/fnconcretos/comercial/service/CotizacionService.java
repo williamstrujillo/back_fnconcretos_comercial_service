@@ -11,6 +11,7 @@ import mx.fnconcretos.comercial.dto.request.CotizacionItemRequest;
 import mx.fnconcretos.comercial.dto.request.CotizacionRequest;
 import mx.fnconcretos.comercial.dto.request.ConvertirPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.EstatusRequest;
+import mx.fnconcretos.comercial.dto.request.PedidoDirectoRequest;
 import mx.fnconcretos.comercial.dto.response.CondicionesSnapshotResponse;
 import mx.fnconcretos.comercial.dto.response.CotizacionItemResponse;
 import mx.fnconcretos.comercial.dto.response.CotizacionResponse;
@@ -507,6 +508,139 @@ public class CotizacionService {
                 "Convirtio la cotizacion en el pedido " + guardado.getFolio(), usuario);
         bitacoraService.registrar("pedido", guardado.getId(), "creacion",
                 "Creado a partir de la cotizacion " + cotizacion.getFolio(), usuario);
+
+        aplicarSaldoAFavorCliente(guardado, lineasPedido, bearerToken);
+
+        return toPedidoResponse(guardado, lineasPedido);
+    }
+
+    private static final List<String> TIPOS_LINEA_PEDIDO_DIRECTO = List.of("producto", "bombeo", "flete_vacio", "vacio_bombeo", "otro");
+
+    /**
+     * Pedido sin pasar por una cotizacion previa (pedido explicito del usuario, 2026-12-01). Dos
+     * modos, segun PedidoDirectoRequest.cotizacionId:
+     * - presente: delega a convertirAPedido tal cual (mismos cliente/obra/planta/lineas/precios
+     *   de esa cotizacion) -- este metodo solo le pasa fechaProgramada/condicionPago/diasCredito.
+     * - ausente: pedido 100% manual -- cliente/planta/lineas vienen del request, precioUnitario de
+     *   cada linea se captura a mano (sin el motor de margen/flete automatico de Cotizacion). Sigue
+     *   el mismo patron de "linea sintetica de IVA" que convertirAPedido (ver comentario ahi) para
+     *   que el total del pedido, derivado siempre sumando pedido_detalle, incluya el IVA.
+     */
+    @Transactional
+    public PedidoResponse crearPedidoDirecto(PedidoDirectoRequest request, JwtPrincipal principal, String bearerToken) {
+        if (request.getCotizacionId() != null) {
+            ConvertirPedidoRequest conversion = new ConvertirPedidoRequest(
+                    request.getFechaProgramada(), request.getCondicionPago(), request.getDiasCredito());
+            return convertirAPedido(request.getCotizacionId(), conversion, principal, bearerToken);
+        }
+
+        if (request.getClienteId() == null) {
+            throw new IllegalArgumentException("Indica un cliente (clienteId) o una cotizacion (cotizacionId) de donde tomar los datos");
+        }
+        if (request.getPlantaId() == null) {
+            throw new IllegalArgumentException("Indica la planta (plantaId)");
+        }
+        if (request.getLineas() == null || request.getLineas().isEmpty()) {
+            throw new IllegalArgumentException("Indica al menos una linea con su precio");
+        }
+        for (PedidoDirectoRequest.LineaDirectaRequest linea : request.getLineas()) {
+            String tipoLinea = linea.getTipoLinea() != null ? linea.getTipoLinea() : "producto";
+            if (!TIPOS_LINEA_PEDIDO_DIRECTO.contains(tipoLinea)) {
+                throw new IllegalArgumentException("tipoLinea invalido: " + tipoLinea);
+            }
+            if ("producto".equals(tipoLinea) && linea.getProductoId() == null) {
+                throw new IllegalArgumentException("productoId es obligatorio en una linea tipoLinea=producto");
+            }
+        }
+
+        Cliente cliente = clienteService.buscarOFallar(request.getClienteId());
+        Obra obra = request.getObraId() != null ? obraService.buscarOFallar(request.getObraId()) : null;
+
+        AsesorComercial asesor;
+        if (esAsesorComercial(principal)) {
+            asesor = miAsesor(principal);
+            if (cliente.getAsesorAsignado() == null || !cliente.getAsesorAsignado().getId().equals(asesor.getId())) {
+                throw new ResourceNotFoundException("Cliente no encontrado: " + request.getClienteId());
+            }
+        } else {
+            asesor = request.getAsesorId() != null ? asesorService.buscarOFallar(request.getAsesorId()) : null;
+        }
+
+        BigDecimal subtotal = request.getLineas().stream()
+                .map(l -> l.getPrecioUnitario().multiply(l.getVolumenM3()).setScale(2, RoundingMode.HALF_UP))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        boolean requiereFactura = Boolean.TRUE.equals(request.getRequiereFactura());
+        BigDecimal porcentajeIva = null;
+        if (requiereFactura) {
+            CatalogoClient.PlantaTarifas tarifas = catalogoClient.obtenerTarifas(request.getPlantaId(), bearerToken);
+            porcentajeIva = porcentajeIvaDePlanta(tarifas);
+        }
+        BigDecimal iva = calcularIva(subtotal, porcentajeIva);
+        BigDecimal volumenProducto = request.getLineas().stream()
+                .filter(l -> "producto".equals(l.getTipoLinea() != null ? l.getTipoLinea() : "producto"))
+                .map(PedidoDirectoRequest.LineaDirectaRequest::getVolumenM3)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        String usuario = principal != null ? principal.user() : null;
+        Pedido pedido = Pedido.builder()
+                .folio(generarFolioPedido())
+                .cliente(cliente)
+                .obra(obra)
+                .plantaId(request.getPlantaId())
+                .asesor(asesor)
+                .volumenSolicitadoM3(volumenProducto)
+                .volumenPendienteM3(volumenProducto)
+                .tipoServicio(request.getTipoServicio() != null ? request.getTipoServicio() : "directo")
+                .fechaProgramada(request.getFechaProgramada())
+                .horarioEntrega(request.getHorarioEntrega())
+                .elementoConstructivoId(request.getElementoConstructivoId())
+                .condicionPago(request.getCondicionPago())
+                .diasCredito(request.getDiasCredito())
+                .subtotal(subtotal)
+                .iva(iva)
+                .total(subtotal.add(iva))
+                .creadoPorUsuario(usuario)
+                .actualizadoPorUsuario(usuario)
+                .actualizadoEn(LocalDateTime.now())
+                .build();
+
+        Pedido guardado = pedidoRepository.save(pedido);
+
+        List<PedidoDetalle> lineasPedido = new java.util.ArrayList<>(request.getLineas().stream()
+                .map(l -> {
+                    String tipoLinea = l.getTipoLinea() != null ? l.getTipoLinea() : "producto";
+                    BigDecimal precioTotal = l.getPrecioUnitario().multiply(l.getVolumenM3()).setScale(2, RoundingMode.HALF_UP);
+                    return PedidoDetalle.builder()
+                            .pedido(guardado)
+                            .tipoLinea(tipoLinea)
+                            .productoId("producto".equals(tipoLinea) ? l.getProductoId() : null)
+                            .servicioBombeoId("bombeo".equals(tipoLinea) ? l.getServicioBombeoId() : null)
+                            .volumenSolicitadoM3(l.getVolumenM3())
+                            .volumenPendienteM3(l.getVolumenM3())
+                            .precioUnitarioBase(l.getPrecioUnitario())
+                            .precioUnitario(l.getPrecioUnitario())
+                            .precioTotal(precioTotal)
+                            .descripcion(l.getDescripcion())
+                            .build();
+                })
+                .toList());
+
+        if (iva.signum() > 0) {
+            lineasPedido.add(PedidoDetalle.builder()
+                    .pedido(guardado)
+                    .tipoLinea("otro")
+                    .volumenSolicitadoM3(BigDecimal.ZERO)
+                    .volumenPendienteM3(BigDecimal.ZERO)
+                    .precioUnitarioBase(iva)
+                    .precioUnitario(iva)
+                    .precioTotal(iva)
+                    .descripcion("IVA (" + porcentajeIva + "%)")
+                    .build());
+        }
+        pedidoDetalleRepository.saveAll(lineasPedido);
+
+        bitacoraService.registrar("pedido", guardado.getId(), "creacion",
+                "Pedido directo creado sin cotizacion de origen", usuario);
 
         aplicarSaldoAFavorCliente(guardado, lineasPedido, bearerToken);
 
