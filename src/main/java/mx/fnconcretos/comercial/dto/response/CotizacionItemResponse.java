@@ -27,4 +27,7 @@ public class CotizacionItemResponse {
     private BigDecimal precioTotal;
     private BigDecimal porcentajeDescuentoLinea;
     private String descripcion;
+    @Schema(description = "true si precioUnitario es un precio final capturado a mano -- ya no lleva "
+            + "el recargo foraneo encima, aunque la zona de la cotizacion sea foranea.")
+    private Boolean precioFijo;
 }

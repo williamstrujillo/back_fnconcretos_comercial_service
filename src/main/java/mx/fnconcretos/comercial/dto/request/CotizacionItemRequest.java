@@ -53,4 +53,9 @@ public class CotizacionItemRequest {
      * el permiso cotizaciones.aplicar_descuento_especial (ver CotizacionService.validarDescuentosLinea). */
     @DecimalMax(value = "99.99", message = "El margen de linea no puede ser mayor o igual a 100%")
     private BigDecimal porcentajeDescuentoLinea;
+
+    /** true si precioUnitario ya es el precio FINAL capturado a mano (no se le suma el recargo
+     * foraneo encima) -- ver CotizacionDetalle.precioFijo. Solo aplica si tipoLinea=producto; se
+     * ignora en cualquier otro tipo de linea (nunca llevan recargo foraneo de todas formas). */
+    private Boolean precioFijo;
 }

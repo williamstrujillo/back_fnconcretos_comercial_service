@@ -74,6 +74,17 @@ public class CotizacionDetalle {
     @Builder.Default
     private BigDecimal porcentajeDescuentoLinea = BigDecimal.ZERO;
 
+    /** Si el asesor capturo el precio unitario a mano (editando la linea ya generada), este precio
+     * YA es el final a cobrar -- no se le vuelve a sumar el recargo foraneo encima (ver
+     * CotizacionService.calcularLineas). Sin esto, el recargo se recalculaba sobre CUALQUIER valor
+     * en precioUnitarioBase cada vez que se guardaba, aunque el asesor ya hubiera capturado el
+     * precio final a mano (hallazgo real del usuario: tecleaba 2882.4 esperando que quedara asi,
+     * pero se guardaba 3516.53 = 2882.4 x 1.22). El margen (general + de linea) SI se sigue
+     * aplicando normal sobre este precio fijo -- solo el recargo foraneo se omite. */
+    @Column(name = "precio_fijo", nullable = false)
+    @Builder.Default
+    private Boolean precioFijo = false;
+
     /** etiqueta libre para lineas que no son producto, ej. "Bombeo", "Minimo de vacio" */
     @Column(name = "descripcion", length = 120)
     private String descripcion;
