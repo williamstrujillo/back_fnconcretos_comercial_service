@@ -8,6 +8,7 @@ import mx.fnconcretos.comercial.client.NotificacionClient;
 import mx.fnconcretos.comercial.client.OperacionesClient;
 import mx.fnconcretos.comercial.client.WhatsAppClient;
 import mx.fnconcretos.comercial.dto.request.AjustarVolumenPedidoRequest;
+import mx.fnconcretos.comercial.dto.request.CambiarPlantaPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarProductoPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.PedidoUpdateRequest;
 import mx.fnconcretos.comercial.dto.request.RegistrarEntregaRequest;
@@ -306,6 +307,27 @@ public class PedidoService {
         bitacoraService.registrar("pedido", pedido.getId(), "cambio_producto", detalle, principal != null ? principal.user() : null);
 
         return toResponse(pedido);
+    }
+
+    @Transactional
+    public PedidoResponse cambiarPlanta(Long id, CambiarPlantaPedidoRequest request, JwtPrincipal principal) {
+        Pedido pedido = buscarOFallar(id);
+        if (pedido.getVolumenEntregadoM3().signum() > 0) {
+            throw new EstadoInvalidoException("No se puede cambiar la planta del pedido " + id + ": ya tiene "
+                    + pedido.getVolumenEntregadoM3() + " m3 entregados. Solo se permite antes de que salga la primera remision.");
+        }
+
+        Long plantaAnterior = pedido.getPlantaId();
+        pedido.setPlantaId(request.getNuevaPlantaId());
+        String usuario = principal != null ? principal.user() : null;
+        pedido.setActualizadoPorUsuario(usuario);
+        pedido.setActualizadoEn(LocalDateTime.now());
+        Pedido guardado = pedidoRepository.save(pedido);
+
+        bitacoraService.registrar("pedido", guardado.getId(), "cambio_planta",
+                "Planta cambiada de #" + plantaAnterior + " a #" + request.getNuevaPlantaId(), usuario);
+
+        return toResponse(guardado);
     }
 
     private void notificarAsesor(Pedido pedido, String bearerToken) {
