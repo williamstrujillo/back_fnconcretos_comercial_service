@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import mx.fnconcretos.comercial.dto.request.AjustarVolumenPedidoRequest;
+import mx.fnconcretos.comercial.dto.request.CambiarPlantaPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarProductoPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.PedidoDirectoRequest;
 import mx.fnconcretos.comercial.dto.request.PedidoUpdateRequest;
@@ -110,6 +111,15 @@ public class PedidoController {
                                            @Valid @RequestBody CambiarProductoPedidoRequest request,
                                            @AuthenticationPrincipal JwtPrincipal principal) {
         return pedidoService.cambiarProducto(id, detalleId, request, principal);
+    }
+
+    @PatchMapping("/{id}/planta")
+    @Operation(summary = "Reasignar la planta que surte el pedido -- desde Previa de programación, ventas puede mover "
+            + "un pedido de planta sin pedírselo a Dirección. Solo permitido mientras el pedido no tenga nada "
+            + "entregado (antes de que salga la primera remision).")
+    public PedidoResponse cambiarPlanta(@PathVariable Long id, @Valid @RequestBody CambiarPlantaPedidoRequest request,
+                                         @AuthenticationPrincipal JwtPrincipal principal) {
+        return pedidoService.cambiarPlanta(id, request, principal);
     }
 
     @PostMapping("/{id}/enviar-whatsapp-seguimiento")
