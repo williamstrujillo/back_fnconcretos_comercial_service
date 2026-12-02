@@ -410,6 +410,7 @@ public class CotizacionService {
                         .precioUnitario(linea.getPrecioUnitario())
                         .precioTotal(linea.getPrecioTotal())
                         .descripcion(linea.getDescripcion())
+                        .precioFijo(linea.getPrecioFijo())
                         .build())
                 .toList();
         cotizacionDetalleRepository.saveAll(copiaLineas);
@@ -711,7 +712,11 @@ public class CotizacionService {
                 BigDecimal volumen = item.getVolumenM3();
                 BigDecimal descuentoLinea = item.getPorcentajeDescuentoLinea() != null ? item.getPorcentajeDescuentoLinea() : BigDecimal.ZERO;
                 BigDecimal precioBase = item.getPrecioUnitario();
-                BigDecimal precioConForaneo = precioBase.multiply(factorForaneo).setScale(2, RoundingMode.HALF_UP);
+                // precioFijo=true: el asesor ya capturo el precio FINAL a mano (editando la linea) --
+                // no se le vuelve a sumar el recargo foraneo encima. El margen (general + de linea)
+                // SI se sigue aplicando normal sobre este precio (ver precioConMargen abajo).
+                boolean precioFijo = Boolean.TRUE.equals(item.getPrecioFijo());
+                BigDecimal precioConForaneo = precioFijo ? precioBase : precioBase.multiply(factorForaneo).setScale(2, RoundingMode.HALF_UP);
                 lineas.add(CotizacionDetalle.builder()
                         .tipoLinea("producto")
                         .productoId(item.getProductoId())
@@ -721,6 +726,7 @@ public class CotizacionService {
                         .precioTotal(precioConMargen(precioConForaneo, volumen, descuento, descuentoLinea))
                         .porcentajeDescuentoLinea(descuentoLinea)
                         .descripcion(item.getDescripcion())
+                        .precioFijo(precioFijo)
                         .build());
 
                 if (!fleteVacioManual) {
@@ -1107,6 +1113,7 @@ public class CotizacionService {
                 .precioTotal(linea.getPrecioTotal())
                 .porcentajeDescuentoLinea(linea.getPorcentajeDescuentoLinea())
                 .descripcion(linea.getDescripcion())
+                .precioFijo(linea.getPrecioFijo())
                 .build();
     }
 
