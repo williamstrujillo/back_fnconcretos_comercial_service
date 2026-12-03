@@ -10,6 +10,7 @@ import mx.fnconcretos.comercial.client.WhatsAppClient;
 import mx.fnconcretos.comercial.dto.request.AjustarVolumenPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarPlantaPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarProductoPedidoRequest;
+import mx.fnconcretos.comercial.dto.request.CancelarPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.PedidoUpdateRequest;
 import mx.fnconcretos.comercial.dto.request.RegistrarEntregaRequest;
 import mx.fnconcretos.comercial.dto.response.AutorizacionResponse;
@@ -326,6 +327,37 @@ public class PedidoService {
 
         bitacoraService.registrar("pedido", guardado.getId(), "cambio_planta",
                 "Planta cambiada de #" + plantaAnterior + " a #" + request.getNuevaPlantaId(), usuario);
+
+        return toResponse(guardado);
+    }
+
+    private static final String ESTATUS_CANCELADO = "cancelado";
+
+    /** Cancela un pedido -- pedido explicito del usuario (2026-12-02): el rol Ventas necesita poder
+     * cancelarlo sin pedirselo a Direccion, pero SOLO mientras operaciones-service no haya generado
+     * ninguna remision todavia (ver OperacionesClient.tieneRemisiones -- cuenta cualquier remision,
+     * incluida una ya cancelada: una vez generada ya comprometio un camion/receta de planta). */
+    @Transactional
+    public PedidoResponse cancelar(Long id, CancelarPedidoRequest request, JwtPrincipal principal, String bearerToken) {
+        Pedido pedido = buscarOFallar(id);
+        if (ESTATUS_CANCELADO.equals(pedido.getEstatusGeneral())) {
+            throw new EstadoInvalidoException("El pedido " + id + " ya esta cancelado");
+        }
+        if (operacionesClient.tieneRemisiones(id, bearerToken)) {
+            throw new EstadoInvalidoException("No se puede cancelar el pedido " + id
+                    + ": ya tiene remisiones generadas en operaciones-service");
+        }
+
+        String estatusAnterior = pedido.getEstatusGeneral();
+        pedido.setEstatusGeneral(ESTATUS_CANCELADO);
+        String usuario = principal != null ? principal.user() : null;
+        pedido.setActualizadoPorUsuario(usuario);
+        pedido.setActualizadoEn(LocalDateTime.now());
+        Pedido guardado = pedidoRepository.save(pedido);
+
+        String detalle = "Pedido cancelado (estatus anterior: " + estatusAnterior + ")"
+                + (request != null && request.getMotivo() != null && !request.getMotivo().isBlank() ? ". Motivo: " + request.getMotivo() : "");
+        bitacoraService.registrar("pedido", guardado.getId(), "cancelacion", detalle, usuario);
 
         return toResponse(guardado);
     }

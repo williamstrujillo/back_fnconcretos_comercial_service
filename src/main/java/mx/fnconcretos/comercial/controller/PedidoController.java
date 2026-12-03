@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import mx.fnconcretos.comercial.dto.request.AjustarVolumenPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarPlantaPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarProductoPedidoRequest;
+import mx.fnconcretos.comercial.dto.request.CancelarPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.PedidoDirectoRequest;
 import mx.fnconcretos.comercial.dto.request.PedidoUpdateRequest;
 import mx.fnconcretos.comercial.dto.request.RegistrarEntregaRequest;
@@ -21,6 +22,7 @@ import mx.fnconcretos.comercial.service.CotizacionService;
 import mx.fnconcretos.comercial.service.PedidoService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -94,6 +96,7 @@ public class PedidoController {
     }
 
     @PatchMapping("/{id}/detalle/{detalleId}/ajustar-volumen")
+    @PreAuthorize("hasAuthority('pedidos.ajustar_volumen')")
     @Operation(summary = "Ajustar el volumen (y por lo tanto el precioTotal) de una linea de producto del pedido -- "
             + "ej. el cliente pide mas o menos m3 en la ultima remision que aun va a salir. Nunca permite bajar de "
             + "lo ya entregado. No vuelve a pedir autorizacion de pago aunque el monto suba.")
@@ -101,6 +104,17 @@ public class PedidoController {
                                           @Valid @RequestBody AjustarVolumenPedidoRequest request,
                                           @AuthenticationPrincipal JwtPrincipal principal) {
         return pedidoService.ajustarVolumen(id, detalleId, request, principal);
+    }
+
+    @PatchMapping("/{id}/cancelar")
+    @PreAuthorize("hasAuthority('pedidos.cancelar')")
+    @Operation(summary = "Cancelar un pedido -- solo mientras operaciones-service no le haya generado ninguna "
+            + "remision todavia (ni siquiera una ya cancelada: una vez generada ya comprometio un camion/receta "
+            + "de planta). 409 si ya tiene remisiones o si ya estaba cancelado.")
+    public PedidoResponse cancelar(@PathVariable Long id, @RequestBody(required = false) CancelarPedidoRequest request,
+                                    @AuthenticationPrincipal JwtPrincipal principal,
+                                    @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
+        return pedidoService.cancelar(id, request, principal, authorization);
     }
 
     @PatchMapping("/{id}/detalle/{detalleId}/cambiar-producto")
