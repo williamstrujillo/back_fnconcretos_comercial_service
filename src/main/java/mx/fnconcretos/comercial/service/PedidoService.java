@@ -145,6 +145,30 @@ public class PedidoService {
 
         if (request.getFechaProgramada() != null) pedido.setFechaProgramada(request.getFechaProgramada());
         if (request.getVolumenSolicitadoM3() != null) {
+            // El volumen de header es solo un espejo -- el costo real vive en la linea de producto
+            // (pedido_detalle), con el precioUnitario que de verdad se guardo ahi (puede traer un
+            // ajuste de margen comercial manual, distinto de la lista de precios). Sin esto, cambiar
+            // el volumen aqui solo movia el numero de header: la linea (y por lo tanto el importe/
+            // total a cobrar) se quedaba exactamente igual -- hallazgo del usuario, 2026-12-03.
+            // Solo aplica si hay una unica linea de producto (mismo criterio que ya usa el frontend
+            // para decidir si manda este campo -- ver PedidoFichaPage.jsx handleSubmit).
+            List<PedidoDetalle> lineasProducto = pedidoDetalleRepository.findByPedidoId(id).stream()
+                    .filter(l -> "producto".equals(l.getTipoLinea()))
+                    .toList();
+            if (lineasProducto.size() == 1) {
+                PedidoDetalle linea = lineasProducto.get(0);
+                if (request.getVolumenSolicitadoM3().compareTo(linea.getVolumenEntregadoM3()) < 0) {
+                    throw new EstadoInvalidoException("El nuevo volumen (" + request.getVolumenSolicitadoM3()
+                            + " m3) no puede ser menor a lo ya entregado de la linea (" + linea.getVolumenEntregadoM3() + " m3)");
+                }
+                BigDecimal precioTotalAnterior = linea.getPrecioTotal();
+                linea.setVolumenSolicitadoM3(request.getVolumenSolicitadoM3());
+                linea.setVolumenPendienteM3(request.getVolumenSolicitadoM3().subtract(linea.getVolumenEntregadoM3()));
+                linea.setPrecioTotal(linea.getPrecioUnitario().multiply(request.getVolumenSolicitadoM3()).setScale(2, RoundingMode.HALF_UP));
+                pedidoDetalleRepository.save(linea);
+
+                recalcularTotalesPorDeltaSubtotal(pedido, linea.getPrecioTotal().subtract(precioTotalAnterior));
+            }
             pedido.setVolumenSolicitadoM3(request.getVolumenSolicitadoM3());
             pedido.setVolumenPendienteM3(request.getVolumenSolicitadoM3().subtract(pedido.getVolumenEntregadoM3()));
         }
@@ -160,6 +184,33 @@ public class PedidoService {
                 "Actualizo los datos del pedido", usuario);
 
         return toResponse(guardado);
+    }
+
+    /** Recalcula subtotal/iva/total de header (ver Pedido.subtotal) tras mover el precioTotal de
+     * una linea en `deltaSubtotal`, preservando la misma tasa de iva ya aplicada (Pedido no guarda
+     * el % de iva por separado, solo el monto). Si existe la linea sintetica de IVA (ver
+     * CotizacionService.convertirAPedido/crearPedidoDirecto) tambien se reescribe, para que
+     * montoTotal (suma de TODAS las lineas, calculado en toResponse) siga cuadrando con el total. */
+    private void recalcularTotalesPorDeltaSubtotal(Pedido pedido, BigDecimal deltaSubtotal) {
+        BigDecimal subtotalAnterior = pedido.getSubtotal() != null ? pedido.getSubtotal() : BigDecimal.ZERO;
+        BigDecimal nuevoSubtotal = subtotalAnterior.add(deltaSubtotal);
+        BigDecimal tasaIva = subtotalAnterior.signum() > 0 && pedido.getIva() != null
+                ? pedido.getIva().divide(subtotalAnterior, 6, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+        BigDecimal nuevoIva = nuevoSubtotal.multiply(tasaIva).setScale(2, RoundingMode.HALF_UP);
+        pedido.setSubtotal(nuevoSubtotal);
+        pedido.setIva(nuevoIva);
+        pedido.setTotal(nuevoSubtotal.add(nuevoIva));
+
+        pedidoDetalleRepository.findByPedidoId(pedido.getId()).stream()
+                .filter(l -> "otro".equals(l.getTipoLinea()) && l.getDescripcion() != null && l.getDescripcion().startsWith("IVA ("))
+                .findFirst()
+                .ifPresent(ivaLinea -> {
+                    ivaLinea.setPrecioUnitarioBase(nuevoIva);
+                    ivaLinea.setPrecioUnitario(nuevoIva);
+                    ivaLinea.setPrecioTotal(nuevoIva);
+                    pedidoDetalleRepository.save(ivaLinea);
+                });
     }
 
     /**
@@ -242,6 +293,8 @@ public class PedidoService {
         linea.setVolumenPendienteM3(request.getNuevoVolumenM3().subtract(linea.getVolumenEntregadoM3()));
         linea.setPrecioTotal(linea.getPrecioUnitario().multiply(request.getNuevoVolumenM3()).setScale(2, RoundingMode.HALF_UP));
         pedidoDetalleRepository.save(linea);
+
+        recalcularTotalesPorDeltaSubtotal(pedido, linea.getPrecioTotal().subtract(precioTotalAnterior));
 
         List<PedidoDetalle> lineasProducto = pedidoDetalleRepository.findByPedidoId(id).stream()
                 .filter(l -> "producto".equals(l.getTipoLinea()))
