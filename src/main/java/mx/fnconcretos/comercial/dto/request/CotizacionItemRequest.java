@@ -15,10 +15,10 @@ import java.math.BigDecimal;
 public class CotizacionItemRequest {
 
     /**
-     * producto (default), bombeo, flete_vacio, otro. flete_vacio normalmente lo genera el
-     * sistema solo (ver CotizacionService.calcularLineas) -- si el request ya trae una linea
-     * flete_vacio explicita (el asesor la edito o la borro), se respeta esa en vez de generar
-     * una automatica encima.
+     * producto (default), bombeo, flete_vacio, servicio_adicional, otro. flete_vacio normalmente
+     * lo genera el sistema solo (ver CotizacionService.calcularLineas) -- si el request ya trae
+     * una linea flete_vacio explicita (el asesor la edito o la borro), se respeta esa en vez de
+     * generar una automatica encima.
      */
     private String tipoLinea;
 
@@ -27,6 +27,10 @@ public class CotizacionItemRequest {
 
     /** Servicio de bombeo en catalogo-service; solo aplica si tipoLinea=bombeo, opcional */
     private Long servicioBombeoId;
+
+    /** Servicio adicional en catalogo-service (flete, mano de obra, etc.); solo aplica si
+     * tipoLinea=servicio_adicional, opcional. */
+    private Long servicioAdicionalId;
 
     /**
      * Obligatorio si tipoLinea=producto/otro. Para tipoLinea=bombeo es opcional:

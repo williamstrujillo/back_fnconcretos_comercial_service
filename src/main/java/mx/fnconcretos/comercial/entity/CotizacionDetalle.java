@@ -40,7 +40,12 @@ public class CotizacionDetalle {
     @Column(name = "servicio_bombeo_id")
     private Long servicioBombeoId;
 
-    /** producto, bombeo, flete_vacio, vacio_bombeo, otro */
+    /** Servicio adicional (catalogo-service, tabla servicios_adicionales) -- flete, mano de obra,
+     * etc.; solo aplica cuando tipoLinea=servicio_adicional. */
+    @Column(name = "servicio_adicional_id")
+    private Long servicioAdicionalId;
+
+    /** producto, bombeo, flete_vacio, vacio_bombeo, servicio_adicional, otro */
     @Column(name = "tipo_linea", nullable = false, length = 20)
     @Builder.Default
     private String tipoLinea = "producto";
