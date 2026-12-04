@@ -568,6 +568,7 @@ public class PedidoService {
                 .tipoLinea(linea.getTipoLinea())
                 .productoId(linea.getProductoId())
                 .servicioBombeoId(linea.getServicioBombeoId())
+                .servicioAdicionalId(linea.getServicioAdicionalId())
                 .volumenSolicitadoM3(linea.getVolumenSolicitadoM3())
                 .volumenEntregadoM3(linea.getVolumenEntregadoM3())
                 .volumenPendienteM3(linea.getVolumenPendienteM3())

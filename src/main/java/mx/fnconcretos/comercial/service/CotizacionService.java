@@ -405,6 +405,7 @@ public class CotizacionService {
                         .tipoLinea(linea.getTipoLinea())
                         .productoId(linea.getProductoId())
                         .servicioBombeoId(linea.getServicioBombeoId())
+                        .servicioAdicionalId(linea.getServicioAdicionalId())
                         .volumenM3(linea.getVolumenM3())
                         .precioUnitarioBase(linea.getPrecioUnitarioBase())
                         .precioUnitario(linea.getPrecioUnitario())
@@ -473,6 +474,7 @@ public class CotizacionService {
                         .tipoLinea(linea.getTipoLinea())
                         .productoId(linea.getProductoId())
                         .servicioBombeoId(linea.getServicioBombeoId())
+                        .servicioAdicionalId(linea.getServicioAdicionalId())
                         .volumenSolicitadoM3(linea.getVolumenM3())
                         .volumenPendienteM3(linea.getVolumenM3())
                         .precioUnitarioBase(linea.getPrecioUnitarioBase())
@@ -515,7 +517,7 @@ public class CotizacionService {
         return toPedidoResponse(guardado, lineasPedido);
     }
 
-    private static final List<String> TIPOS_LINEA_PEDIDO_DIRECTO = List.of("producto", "bombeo", "flete_vacio", "vacio_bombeo", "otro");
+    private static final List<String> TIPOS_LINEA_PEDIDO_DIRECTO = List.of("producto", "bombeo", "flete_vacio", "vacio_bombeo", "servicio_adicional", "otro");
 
     /**
      * Pedido sin pasar por una cotizacion previa (pedido explicito del usuario, 2026-12-01). Dos
@@ -616,6 +618,7 @@ public class CotizacionService {
                             .tipoLinea(tipoLinea)
                             .productoId("producto".equals(tipoLinea) ? l.getProductoId() : null)
                             .servicioBombeoId("bombeo".equals(tipoLinea) ? l.getServicioBombeoId() : null)
+                            .servicioAdicionalId("servicio_adicional".equals(tipoLinea) ? l.getServicioAdicionalId() : null)
                             .volumenSolicitadoM3(l.getVolumenM3())
                             .volumenPendienteM3(l.getVolumenM3())
                             .precioUnitarioBase(l.getPrecioUnitario())
@@ -777,6 +780,24 @@ public class CotizacionService {
                                 .build());
                     }
                 }
+            } else if ("servicio_adicional".equals(tipo)) {
+                // Flete, mano de obra, etc. -- catalogo-service/servicios_adicionales. volumenM3
+                // aqui representa la CANTIDAD en la unidad de medida propia del servicio (pieza,
+                // hora, viaje, etc.), no necesariamente m3; mismo manejo que "otro" pero con un
+                // servicioAdicionalId real detras para trazabilidad.
+                if (item.getVolumenM3() == null) {
+                    throw new IllegalArgumentException("volumenM3 es obligatorio para lineas tipo 'servicio_adicional'");
+                }
+                BigDecimal cantidad = item.getVolumenM3();
+                lineas.add(CotizacionDetalle.builder()
+                        .tipoLinea("servicio_adicional")
+                        .servicioAdicionalId(item.getServicioAdicionalId())
+                        .volumenM3(cantidad)
+                        .precioUnitarioBase(item.getPrecioUnitario())
+                        .precioUnitario(item.getPrecioUnitario())
+                        .precioTotal(cantidad.multiply(item.getPrecioUnitario()).setScale(2, RoundingMode.HALF_UP))
+                        .descripcion(item.getDescripcion() != null ? item.getDescripcion() : "Servicio adicional")
+                        .build());
             } else if ("flete_vacio".equals(tipo)) {
                 // El asesor edito (o creo a mano) esta linea -- se respeta el volumen/precio que
                 // mande, completando con el default de la planta solo lo que falte (mismo
@@ -1107,6 +1128,7 @@ public class CotizacionService {
                 .tipoLinea(linea.getTipoLinea())
                 .productoId(linea.getProductoId())
                 .servicioBombeoId(linea.getServicioBombeoId())
+                .servicioAdicionalId(linea.getServicioAdicionalId())
                 .volumenM3(linea.getVolumenM3())
                 .precioUnitarioBase(linea.getPrecioUnitarioBase())
                 .precioUnitario(linea.getPrecioUnitario())
@@ -1165,6 +1187,7 @@ public class CotizacionService {
                         .tipoLinea(linea.getTipoLinea())
                         .productoId(linea.getProductoId())
                         .servicioBombeoId(linea.getServicioBombeoId())
+                        .servicioAdicionalId(linea.getServicioAdicionalId())
                         .volumenSolicitadoM3(linea.getVolumenSolicitadoM3())
                         .volumenEntregadoM3(linea.getVolumenEntregadoM3())
                         .volumenPendienteM3(linea.getVolumenPendienteM3())

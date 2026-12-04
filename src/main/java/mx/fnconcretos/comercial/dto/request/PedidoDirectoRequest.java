@@ -72,7 +72,7 @@ public class PedidoDirectoRequest {
     @AllArgsConstructor
     public static class LineaDirectaRequest {
 
-        /** producto (default), bombeo, flete_vacio, vacio_bombeo, otro. */
+        /** producto (default), bombeo, flete_vacio, vacio_bombeo, servicio_adicional, otro. */
         private String tipoLinea;
 
         /** Obligatorio solo si tipoLinea=producto. */
@@ -80,6 +80,9 @@ public class PedidoDirectoRequest {
 
         /** Obligatorio solo si tipoLinea=bombeo. */
         private Long servicioBombeoId;
+
+        /** Obligatorio solo si tipoLinea=servicio_adicional. */
+        private Long servicioAdicionalId;
 
         @NotNull(message = "volumenM3 es obligatorio")
         @DecimalMin(value = "0.0", inclusive = false, message = "El volumen debe ser mayor a 0")

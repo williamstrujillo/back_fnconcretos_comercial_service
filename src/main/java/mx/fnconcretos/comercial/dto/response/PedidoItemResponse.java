@@ -17,6 +17,7 @@ public class PedidoItemResponse {
     private String tipoLinea;
     private Long productoId;
     private Long servicioBombeoId;
+    private Long servicioAdicionalId;
     private BigDecimal volumenSolicitadoM3;
     private BigDecimal volumenEntregadoM3;
     private BigDecimal volumenPendienteM3;
