@@ -75,7 +75,11 @@ public class PedidoController {
     }
 
     @PutMapping("/{id}")
-    @Operation(summary = "Actualizar un pedido (solo mientras esta pendiente de autorizacion)")
+    @Operation(summary = "Actualizar un pedido. Mientras esta pendiente de autorizacion admite todos los campos "
+            + "(fechaProgramada, volumenSolicitadoM3, condicionPago, diasCredito, horarioEntrega, "
+            + "elementoConstructivoId); ya autorizado/programado/parcial solo admite los de logistica "
+            + "(fechaProgramada, horarioEntrega, elementoConstructivoId) -- 409 si se manda otro campo o si "
+            + "ya esta completo/cancelado/rechazado")
     public PedidoResponse actualizar(@PathVariable Long id, @Valid @RequestBody PedidoUpdateRequest request,
                                       @AuthenticationPrincipal JwtPrincipal principal) {
         return pedidoService.actualizar(id, request, principal);
