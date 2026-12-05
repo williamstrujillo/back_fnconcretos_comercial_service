@@ -3,6 +3,7 @@ package mx.fnconcretos.comercial.dto.request;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -23,6 +24,14 @@ public class AjustarVolumenPedidoRequest {
     @NotNull(message = "nuevoVolumenM3 es obligatorio")
     @Positive(message = "nuevoVolumenM3 debe ser mayor a 0")
     private BigDecimal nuevoVolumenM3;
+
+    /** Opcional -- solo aplica a lineas tipo 'flete_vacio'/'vacio_bombeo' ("Minimo de vacio/bombeo"),
+     * que son un cargo negociado manualmente por pedido, no un precio de catalogo. Si se manda en
+     * una linea de otro tipo (producto/bombeo/servicio_adicional), el servicio lo rechaza -- esos
+     * conservan su precio de catalogo, solo el volumen es ajustable. Pedido explicito del usuario
+     * (2026-12-05). */
+    @PositiveOrZero(message = "nuevoPrecioUnitario no puede ser negativo")
+    private BigDecimal nuevoPrecioUnitario;
 
     @NotBlank(message = "motivo es obligatorio")
     private String motivo;

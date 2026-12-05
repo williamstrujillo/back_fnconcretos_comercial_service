@@ -268,9 +268,17 @@ public class PedidoService {
      * "producto" desde el origen (ver javadoc de ajustarVolumen); "bombeo"/"servicio_adicional" se
      * agregan por pedido explicito del usuario (2026-12-05): tambien se puede necesitar mas o menos
      * m3 de bombeo, o mas/menos cantidad de un servicio adicional, ya con el pedido generado.
-     * flete_vacio/vacio_bombeo (cargos minimos calculados, no una cantidad que el cliente pida) y la
-     * linea sintetica de IVA ("otro") quedan fuera a proposito. */
-    private static final Set<String> TIPOS_LINEA_VOLUMEN_AJUSTABLE = Set.of("producto", "bombeo", "servicio_adicional");
+     * "flete_vacio"/"vacio_bombeo" ("Minimo de vacio"/"Minimo de bombeo") se agregan tambien (mismo
+     * pedido, 2026-12-05): son un cargo minimo negociado por pedido, el volumen SI puede necesitar
+     * ajuste. La linea sintetica de IVA ("otro") queda fuera a proposito. */
+    private static final Set<String> TIPOS_LINEA_VOLUMEN_AJUSTABLE =
+            Set.of("producto", "bombeo", "servicio_adicional", "flete_vacio", "vacio_bombeo");
+
+    /** Tipos de linea cuyo precio unitario tambien se puede renegociar (no solo el volumen) -- a
+     * diferencia de producto/bombeo/servicio_adicional, que cobran el precio fijo del catalogo,
+     * "Minimo de vacio"/"Minimo de bombeo" es un cargo manual sin catalogo detras, asi que su precio
+     * tambien es ajustable. Pedido explicito del usuario (2026-12-05). */
+    private static final Set<String> TIPOS_LINEA_PRECIO_AJUSTABLE = Set.of("flete_vacio", "vacio_bombeo");
 
     /** Ajusta el volumen/cantidad (y por lo tanto el precioTotal) de UNA linea del pedido -- junta
      * de jefes 2026-11-05: "el cliente decide que en su ultima remision que aun va a salir necesita
@@ -290,17 +298,24 @@ public class PedidoService {
         if (!TIPOS_LINEA_VOLUMEN_AJUSTABLE.contains(linea.getTipoLinea())) {
             throw new IllegalArgumentException("No se puede ajustar el volumen de una linea tipo '" + linea.getTipoLinea() + "'");
         }
+        if (request.getNuevoPrecioUnitario() != null && !TIPOS_LINEA_PRECIO_AJUSTABLE.contains(linea.getTipoLinea())) {
+            throw new IllegalArgumentException("El precio de una linea tipo '" + linea.getTipoLinea()
+                    + "' viene del catalogo y no se puede ajustar aqui -- solo 'flete_vacio'/'vacio_bombeo' lo permiten");
+        }
         if (request.getNuevoVolumenM3().compareTo(linea.getVolumenEntregadoM3()) < 0) {
             throw new EstadoInvalidoException("El nuevo volumen (" + request.getNuevoVolumenM3()
                     + " m3) no puede ser menor a lo ya entregado de esta linea (" + linea.getVolumenEntregadoM3() + " m3)");
         }
 
         BigDecimal volumenAnterior = linea.getVolumenSolicitadoM3();
+        BigDecimal precioUnitarioAnterior = linea.getPrecioUnitario();
         BigDecimal precioTotalAnterior = linea.getPrecioTotal();
+        BigDecimal nuevoPrecioUnitario = request.getNuevoPrecioUnitario() != null ? request.getNuevoPrecioUnitario() : precioUnitarioAnterior;
 
         linea.setVolumenSolicitadoM3(request.getNuevoVolumenM3());
         linea.setVolumenPendienteM3(request.getNuevoVolumenM3().subtract(linea.getVolumenEntregadoM3()));
-        linea.setPrecioTotal(linea.getPrecioUnitario().multiply(request.getNuevoVolumenM3()).setScale(2, RoundingMode.HALF_UP));
+        linea.setPrecioUnitario(nuevoPrecioUnitario);
+        linea.setPrecioTotal(nuevoPrecioUnitario.multiply(request.getNuevoVolumenM3()).setScale(2, RoundingMode.HALF_UP));
         pedidoDetalleRepository.save(linea);
 
         recalcularTotalesPorDeltaSubtotal(pedido, linea.getPrecioTotal().subtract(precioTotalAnterior));
@@ -323,8 +338,10 @@ public class PedidoService {
 
         Pedido guardado = pedidoRepository.save(pedido);
 
+        String cambioPrecio = nuevoPrecioUnitario.compareTo(precioUnitarioAnterior) != 0
+                ? " (precio unitario $" + precioUnitarioAnterior + " -> $" + nuevoPrecioUnitario + ")" : "";
         String detalle = "Volumen ajustado de la linea " + detalleId + ": " + volumenAnterior + " m3 ($" + precioTotalAnterior
-                + ") -> " + request.getNuevoVolumenM3() + " m3 ($" + linea.getPrecioTotal() + "). Motivo: " + request.getMotivo();
+                + ") -> " + request.getNuevoVolumenM3() + " m3 ($" + linea.getPrecioTotal() + ")" + cambioPrecio + ". Motivo: " + request.getMotivo();
         bitacoraService.registrar("pedido", guardado.getId(), "ajuste_volumen", detalle, principal != null ? principal.user() : null);
 
         return toResponse(guardado);
