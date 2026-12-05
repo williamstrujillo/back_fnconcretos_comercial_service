@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import mx.fnconcretos.comercial.dto.request.ConvertirPedidoRequest;
+import mx.fnconcretos.comercial.dto.request.CorregirMargenCotizacionRequest;
 import mx.fnconcretos.comercial.dto.request.CotizacionRequest;
 import mx.fnconcretos.comercial.dto.request.EstatusRequest;
 import mx.fnconcretos.comercial.dto.response.BitacoraEventoResponse;
@@ -18,6 +19,7 @@ import mx.fnconcretos.comercial.service.BitacoraService;
 import mx.fnconcretos.comercial.service.CotizacionService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -72,6 +74,17 @@ public class CotizacionController {
     public CotizacionResponse cambiarEstatus(@PathVariable Long id, @Valid @RequestBody EstatusRequest request,
                                               @AuthenticationPrincipal JwtPrincipal principal) {
         return cotizacionService.cambiarEstatus(id, request, principal);
+    }
+
+    @PatchMapping("/{id}/corregir-margen")
+    @PreAuthorize("hasAuthority('cotizaciones.corregir_margen')")
+    @Operation(summary = "Corregir el % de margen general de una cotizacion que se capturo mal -- a diferencia de "
+            + "actualizar(), SI funciona ya convertida a pedido. Si ya existe un pedido generado, propaga el mismo "
+            + "recalculo a sus lineas y totales (409 si el pedido ya tiene algo entregado). Requiere permiso "
+            + "cotizaciones.corregir_margen.")
+    public CotizacionResponse corregirMargen(@PathVariable Long id, @Valid @RequestBody CorregirMargenCotizacionRequest request,
+                                              @AuthenticationPrincipal JwtPrincipal principal) {
+        return cotizacionService.corregirMargen(id, request, principal);
     }
 
     @PostMapping("/{id}/duplicar")

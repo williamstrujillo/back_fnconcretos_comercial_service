@@ -7,6 +7,7 @@ import mx.fnconcretos.comercial.client.CatalogoClient;
 import mx.fnconcretos.comercial.client.FinanzasClient;
 import mx.fnconcretos.comercial.client.GoogleMapsClient;
 import mx.fnconcretos.comercial.client.WhatsAppClient;
+import mx.fnconcretos.comercial.dto.request.CorregirMargenCotizacionRequest;
 import mx.fnconcretos.comercial.dto.request.CotizacionItemRequest;
 import mx.fnconcretos.comercial.dto.request.CotizacionRequest;
 import mx.fnconcretos.comercial.dto.request.ConvertirPedidoRequest;
@@ -339,6 +340,108 @@ public class CotizacionService {
                 "Actualizo los datos de la cotizacion", guardada.getActualizadoPorUsuario());
 
         return toResponse(guardada);
+    }
+
+    /**
+     * Corrige el % de margen general de una cotizacion que se guardo mal (ej. capturaron 2% en vez
+     * de 0%) -- a diferencia de actualizar(), SI funciona con la cotizacion ya "convertida", porque
+     * ese es justo el caso que se necesita corregir (el error ya viaja en un pedido). Solo recalcula
+     * el margen general: no reabre volumenes, lineas, cliente/obra/planta ni condiciones -- para eso
+     * sigue existiendo actualizar() mientras la cotizacion no este convertida.
+     *
+     * Si ya existe un pedido generado a partir de esta cotizacion, propaga el mismo recalculo a sus
+     * lineas (pedido_detalle) y a su subtotal/iva/total -- siempre que el pedido todavia no tenga
+     * nada entregado (ninguna remision firmada todavia); si ya entrego algo, re-cotizar retroactivo
+     * ya no es seguro (el cliente ya recibio concreto a un precio que ya se le comunico/factura) y se
+     * rechaza con 409.
+     */
+    @Transactional
+    public CotizacionResponse corregirMargen(Long id, CorregirMargenCotizacionRequest request, JwtPrincipal principal) {
+        Cotizacion cotizacion = cotizacionRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Cotizacion no encontrada: " + id));
+
+        BigDecimal nuevoMargen = request.getNuevoPorcentajeDescuento();
+        BigDecimal margenAnterior = cotizacion.getPorcentajeDescuento();
+        String usuario = principal != null ? principal.user() : null;
+
+        List<CotizacionDetalle> lineas = cotizacionDetalleRepository.findByCotizacionId(id);
+        for (CotizacionDetalle linea : lineas) {
+            if ("producto".equals(linea.getTipoLinea())) {
+                BigDecimal margenLinea = linea.getPorcentajeDescuentoLinea() != null ? linea.getPorcentajeDescuentoLinea() : BigDecimal.ZERO;
+                linea.setPrecioTotal(precioConMargen(linea.getPrecioUnitario(), linea.getVolumenM3(), nuevoMargen, margenLinea));
+            }
+        }
+        cotizacionDetalleRepository.saveAll(lineas);
+
+        BigDecimal subtotal = precioTotalLineas(lineas);
+        BigDecimal iva = calcularIva(subtotal, cotizacion.getPorcentajeIva());
+        cotizacion.setPorcentajeDescuento(nuevoMargen);
+        cotizacion.setSubtotal(subtotal);
+        cotizacion.setIva(iva);
+        cotizacion.setPrecioTotal(subtotal.add(iva));
+        cotizacion.setActualizadoPorUsuario(usuario);
+        cotizacion.setActualizadoEn(LocalDateTime.now());
+        Cotizacion guardada = cotizacionRepository.save(cotizacion);
+
+        String detalleBitacora = "Corrigio el margen de " + margenAnterior + "% a " + nuevoMargen + "%"
+                + (request.getMotivo() != null && !request.getMotivo().isBlank() ? ": " + request.getMotivo() : "");
+        bitacoraService.registrar("cotizacion", guardada.getId(), "correccion_margen", detalleBitacora, usuario);
+
+        pedidoRepository.findByCotizacionId(id).ifPresent(pedido -> propagarMargenAPedido(pedido, lineas, guardada, detalleBitacora, usuario));
+
+        return toResponse(guardada);
+    }
+
+    private void propagarMargenAPedido(Pedido pedido, List<CotizacionDetalle> lineasCotizacion, Cotizacion cotizacion,
+                                        String detalleBitacora, String usuario) {
+        List<PedidoDetalle> lineasPedido = pedidoDetalleRepository.findByPedidoId(pedido.getId());
+        boolean tieneEntregas = (pedido.getVolumenEntregadoM3() != null && pedido.getVolumenEntregadoM3().signum() > 0)
+                || lineasPedido.stream().anyMatch(l -> l.getVolumenEntregadoM3() != null && l.getVolumenEntregadoM3().signum() > 0);
+        if (tieneEntregas) {
+            throw new EstadoInvalidoException("No se puede corregir el margen: el pedido " + pedido.getFolio()
+                    + " ya tiene volumen entregado (alguna remision ya salio con el precio anterior)");
+        }
+
+        // Empareja cada linea de producto de la cotizacion con su correspondiente en el pedido por
+        // productoId -- mismo criterio que convertirAPedido para generarlas, en el mismo orden.
+        java.util.Iterator<CotizacionDetalle> itCotizacion = lineasCotizacion.stream()
+                .filter(l -> "producto".equals(l.getTipoLinea())).iterator();
+        for (PedidoDetalle lineaPedido : lineasPedido) {
+            if (!"producto".equals(lineaPedido.getTipoLinea())) continue;
+            if (!itCotizacion.hasNext()) break;
+            CotizacionDetalle lineaCotizacion = itCotizacion.next();
+            lineaPedido.setPrecioTotal(lineaCotizacion.getPrecioTotal());
+        }
+
+        BigDecimal subtotalPedido = lineasPedido.stream()
+                .filter(l -> "producto".equals(l.getTipoLinea()) || "bombeo".equals(l.getTipoLinea())
+                        || "flete_vacio".equals(l.getTipoLinea()) || "vacio_bombeo".equals(l.getTipoLinea())
+                        || "servicio_adicional".equals(l.getTipoLinea()))
+                .map(PedidoDetalle::getPrecioTotal)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        // La linea sintetica "otro" (IVA, ver convertirAPedido) se actualiza al nuevo monto de IVA
+        // ya recalculado en la cotizacion; si la cotizacion no lleva factura no deberia existir
+        // ninguna, pero se ajusta por si acaso.
+        lineasPedido.stream()
+                .filter(l -> "otro".equals(l.getTipoLinea()))
+                .forEach(lineaIva -> {
+                    lineaIva.setPrecioUnitarioBase(cotizacion.getIva());
+                    lineaIva.setPrecioUnitario(cotizacion.getIva());
+                    lineaIva.setPrecioTotal(cotizacion.getIva());
+                    lineaIva.setDescripcion("IVA (" + cotizacion.getPorcentajeIva() + "%)");
+                });
+        pedidoDetalleRepository.saveAll(lineasPedido);
+
+        pedido.setSubtotal(subtotalPedido);
+        pedido.setIva(cotizacion.getIva());
+        pedido.setTotal(subtotalPedido.add(cotizacion.getIva()));
+        pedido.setActualizadoPorUsuario(usuario);
+        pedido.setActualizadoEn(LocalDateTime.now());
+        pedidoRepository.save(pedido);
+
+        bitacoraService.registrar("pedido", pedido.getId(), "correccion_margen",
+                detalleBitacora + " (propagado desde la cotizacion " + cotizacion.getFolio() + ")", usuario);
     }
 
     @Transactional

@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface PedidoRepository extends JpaRepository<Pedido, Long>, JpaSpecificationExecutor<Pedido> {
     boolean existsByFolio(String folio);
@@ -14,4 +15,8 @@ public interface PedidoRepository extends JpaRepository<Pedido, Long>, JpaSpecif
      * rechazado no genera deuda). */
     List<Pedido> findByCondicionPagoAndDiasCreditoIsNotNullAndFechaProgramadaIsNotNullAndRecordatorioCreditoEnviadoFalseAndEstatusGeneralNot(
             String condicionPago, String estatusGeneralExcluido);
+
+    /** El pedido (si existe) generado a partir de esta cotizacion -- para propagar correcciones
+     * de la cotizacion ya convertida (ver CotizacionService.corregirMargen). */
+    Optional<Pedido> findByCotizacionId(Long cotizacionId);
 }
