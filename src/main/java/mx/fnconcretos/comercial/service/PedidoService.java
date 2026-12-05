@@ -137,14 +137,37 @@ public class PedidoService {
         return WhatsAppEnvioResponse.builder().enviado(true).telefono(pedido.getCliente().getTelefono()).build();
     }
 
+    /** Estatus en los que el pedido todavia admite ajustes de logistica (fecha/horario de entrega,
+     * elemento constructivo) -- ademas de mientras esta pendiente de autorizacion (que ya admite
+     * todos los campos), se abre tambien ya autorizado/programado/parcial porque la entrega
+     * (o lo que falta de ella) todavia no ocurrio -- pedido explicito del usuario (2026-12-05):
+     * antes solo se podia editar mientras pendiente. completo/cancelado/rechazado quedan fuera
+     * porque ya no hay nada que programar. */
+    private static final List<String> ESTATUS_PERMITEN_EDITAR_LOGISTICA =
+            List.of("pendiente_autorizacion_pago", "pendiente_autorizacion_logistica", "autorizado", "programado", "parcial");
+
     @Transactional
     public PedidoResponse actualizar(Long id, PedidoUpdateRequest request, JwtPrincipal principal) {
         Pedido pedido = buscarOFallar(id);
-        if (!"pendiente_autorizacion_pago".equals(pedido.getEstatusGeneral()) && !"pendiente_autorizacion_logistica".equals(pedido.getEstatusGeneral())) {
-            throw new EstadoInvalidoException("Solo se puede editar un pedido mientras esta pendiente de autorizacion");
+        boolean pendienteDeAutorizacion = "pendiente_autorizacion_pago".equals(pedido.getEstatusGeneral())
+                || "pendiente_autorizacion_logistica".equals(pedido.getEstatusGeneral());
+
+        if (!pendienteDeAutorizacion) {
+            // Ya autorizado (o mas adelante en el flujo): solo se admiten los campos de logistica,
+            // nunca volumen/condicionPago/diasCredito (eso si requeriria recalcular montos y
+            // autorizaciones ya dadas).
+            if (request.getVolumenSolicitadoM3() != null || request.getCondicionPago() != null || request.getDiasCredito() != null) {
+                throw new EstadoInvalidoException("El pedido ya no esta pendiente de autorizacion: solo se pueden ajustar "
+                        + "fechaProgramada, horarioEntrega y elementoConstructivoId");
+            }
+            if (!ESTATUS_PERMITEN_EDITAR_LOGISTICA.contains(pedido.getEstatusGeneral())) {
+                throw new EstadoInvalidoException("No se puede editar un pedido en estatus " + pedido.getEstatusGeneral());
+            }
         }
 
         if (request.getFechaProgramada() != null) pedido.setFechaProgramada(request.getFechaProgramada());
+        if (request.getHorarioEntrega() != null) pedido.setHorarioEntrega(request.getHorarioEntrega());
+        if (request.getElementoConstructivoId() != null) pedido.setElementoConstructivoId(request.getElementoConstructivoId());
         if (request.getVolumenSolicitadoM3() != null) {
             // El volumen de header es solo un espejo -- el costo real vive en la linea de producto
             // (pedido_detalle), con el precioUnitario que de verdad se guardo ahi (puede traer un
