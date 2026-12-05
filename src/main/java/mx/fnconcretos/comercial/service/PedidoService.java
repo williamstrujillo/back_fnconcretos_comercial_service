@@ -40,6 +40,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Set;
 
 @Slf4j
 @Service
@@ -263,10 +264,18 @@ public class PedidoService {
         return toResponse(guardado);
     }
 
-    /** Ajusta el volumen (y por lo tanto el precioTotal) de UNA linea de producto del pedido --
-     * junta de jefes 2026-11-05: "el cliente decide que en su ultima remision que aun va a salir
-     * necesita mas o menos m3". Nunca baja de lo ya entregado (linea.volumenEntregadoM3). Decisiones
-     * de negocio confirmadas por el usuario: (1) no se vuelve a pedir autorizacion de pago aunque el
+    /** Tipos de linea cuyo volumen/cantidad se puede ajustar despues de creado el pedido --
+     * "producto" desde el origen (ver javadoc de ajustarVolumen); "bombeo"/"servicio_adicional" se
+     * agregan por pedido explicito del usuario (2026-12-05): tambien se puede necesitar mas o menos
+     * m3 de bombeo, o mas/menos cantidad de un servicio adicional, ya con el pedido generado.
+     * flete_vacio/vacio_bombeo (cargos minimos calculados, no una cantidad que el cliente pida) y la
+     * linea sintetica de IVA ("otro") quedan fuera a proposito. */
+    private static final Set<String> TIPOS_LINEA_VOLUMEN_AJUSTABLE = Set.of("producto", "bombeo", "servicio_adicional");
+
+    /** Ajusta el volumen/cantidad (y por lo tanto el precioTotal) de UNA linea del pedido -- junta
+     * de jefes 2026-11-05: "el cliente decide que en su ultima remision que aun va a salir necesita
+     * mas o menos m3". Nunca baja de lo ya entregado (linea.volumenEntregadoM3). Decisiones de
+     * negocio confirmadas por el usuario: (1) no se vuelve a pedir autorizacion de pago aunque el
      * monto suba -- se permite cobrar la diferencia despues o contra entrega; (2) este ajuste solo
      * ocurre el mismo dia de la entrega, antes de cualquier corte de comisiones, asi que nunca debe
      * tocar una comision ya generada (no se intenta detectar ni corregir eso aqui).
@@ -278,8 +287,8 @@ public class PedidoService {
                 .filter(l -> l.getPedido().getId().equals(id))
                 .orElseThrow(() -> new ResourceNotFoundException("La linea " + detalleId + " no pertenece al pedido " + id));
 
-        if (!"producto".equals(linea.getTipoLinea())) {
-            throw new IllegalArgumentException("Solo se puede ajustar el volumen de una linea tipo 'producto'");
+        if (!TIPOS_LINEA_VOLUMEN_AJUSTABLE.contains(linea.getTipoLinea())) {
+            throw new IllegalArgumentException("No se puede ajustar el volumen de una linea tipo '" + linea.getTipoLinea() + "'");
         }
         if (request.getNuevoVolumenM3().compareTo(linea.getVolumenEntregadoM3()) < 0) {
             throw new EstadoInvalidoException("El nuevo volumen (" + request.getNuevoVolumenM3()
