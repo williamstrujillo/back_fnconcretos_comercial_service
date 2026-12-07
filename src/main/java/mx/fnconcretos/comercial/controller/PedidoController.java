@@ -6,6 +6,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import mx.fnconcretos.comercial.dto.request.AjustarVolumenPedidoRequest;
+import mx.fnconcretos.comercial.dto.request.CambiarIvaPedidoRequest;
+import mx.fnconcretos.comercial.dto.request.CambiarObraPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarPlantaPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarProductoPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CancelarPedidoRequest;
@@ -141,6 +143,25 @@ public class PedidoController {
     public PedidoResponse cambiarPlanta(@PathVariable Long id, @Valid @RequestBody CambiarPlantaPedidoRequest request,
                                          @AuthenticationPrincipal JwtPrincipal principal) {
         return pedidoService.cambiarPlanta(id, request, principal);
+    }
+
+    @PatchMapping("/{id}/obra")
+    @Operation(summary = "Reasignar la obra de entrega del pedido. Solo permitido mientras el pedido no tenga nada "
+            + "entregado (antes de que salga la primera remision).")
+    public PedidoResponse cambiarObra(@PathVariable Long id, @Valid @RequestBody CambiarObraPedidoRequest request,
+                                       @AuthenticationPrincipal JwtPrincipal principal) {
+        return pedidoService.cambiarObra(id, request, principal);
+    }
+
+    @PatchMapping("/{id}/iva")
+    @PreAuthorize("hasAuthority('pedidos.ajustar_iva')")
+    @Operation(summary = "Agregar o quitar el IVA de un pedido ya creado (aplicarIva=true/false) -- corrección fiscal "
+            + "que puede necesitarse ya autorizado el pedido; requiere permiso pedidos.ajustar_iva. 409 si ya tiene/"
+            + "no tiene IVA segun el caso, o si el pedido esta cancelado/completo.")
+    public PedidoResponse cambiarIva(@PathVariable Long id, @Valid @RequestBody CambiarIvaPedidoRequest request,
+                                      @AuthenticationPrincipal JwtPrincipal principal,
+                                      @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
+        return pedidoService.cambiarIva(id, request, principal, authorization);
     }
 
     @PostMapping("/{id}/enviar-whatsapp-seguimiento")

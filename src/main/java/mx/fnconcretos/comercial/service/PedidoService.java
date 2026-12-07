@@ -3,11 +3,14 @@ package mx.fnconcretos.comercial.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import mx.fnconcretos.comercial.client.AuthClient;
+import mx.fnconcretos.comercial.client.CatalogoClient;
 import mx.fnconcretos.comercial.client.FinanzasClient;
 import mx.fnconcretos.comercial.client.NotificacionClient;
 import mx.fnconcretos.comercial.client.OperacionesClient;
 import mx.fnconcretos.comercial.client.WhatsAppClient;
 import mx.fnconcretos.comercial.dto.request.AjustarVolumenPedidoRequest;
+import mx.fnconcretos.comercial.dto.request.CambiarIvaPedidoRequest;
+import mx.fnconcretos.comercial.dto.request.CambiarObraPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarPlantaPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarProductoPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CancelarPedidoRequest;
@@ -18,6 +21,7 @@ import mx.fnconcretos.comercial.dto.response.AvancePedidoResponse;
 import mx.fnconcretos.comercial.dto.response.PedidoItemResponse;
 import mx.fnconcretos.comercial.dto.response.PedidoResponse;
 import mx.fnconcretos.comercial.dto.response.WhatsAppEnvioResponse;
+import mx.fnconcretos.comercial.entity.Obra;
 import mx.fnconcretos.comercial.entity.Pedido;
 import mx.fnconcretos.comercial.entity.PedidoAutorizacion;
 import mx.fnconcretos.comercial.entity.PedidoDetalle;
@@ -25,6 +29,7 @@ import mx.fnconcretos.comercial.exception.EstadoInvalidoException;
 import mx.fnconcretos.comercial.exception.ResourceNotFoundException;
 import mx.fnconcretos.comercial.entity.AsesorComercial;
 import mx.fnconcretos.comercial.repository.AsesorComercialRepository;
+import mx.fnconcretos.comercial.repository.ObraRepository;
 import mx.fnconcretos.comercial.repository.PedidoAutorizacionRepository;
 import mx.fnconcretos.comercial.repository.PedidoDetalleRepository;
 import mx.fnconcretos.comercial.repository.PedidoRepository;
@@ -63,6 +68,8 @@ public class PedidoService {
     private final FinanzasClient finanzasClient;
     private final BitacoraService bitacoraService;
     private final AsesorComercialRepository asesorRepository;
+    private final ObraRepository obraRepository;
+    private final CatalogoClient catalogoClient;
 
     @Transactional(readOnly = true)
     public List<PedidoResponse> listar(Long clienteId, String estatusGeneral, String q, Long plantaId, Long asesorId, JwtPrincipal principal) {
@@ -432,6 +439,100 @@ public class PedidoService {
 
         bitacoraService.registrar("pedido", guardado.getId(), "cambio_planta",
                 "Planta cambiada de #" + plantaAnterior + " a #" + request.getNuevaPlantaId(), usuario);
+
+        return toResponse(guardado);
+    }
+
+    /** Reasignar la obra de entrega -- pedido explicito del usuario (2026-12-07). Mismo criterio que
+     * cambiarPlanta: solo mientras no tenga nada entregado todavia. */
+    @Transactional
+    public PedidoResponse cambiarObra(Long id, CambiarObraPedidoRequest request, JwtPrincipal principal) {
+        Pedido pedido = buscarOFallar(id);
+        if (pedido.getVolumenEntregadoM3().signum() > 0) {
+            throw new EstadoInvalidoException("No se puede cambiar la obra del pedido " + id + ": ya tiene "
+                    + pedido.getVolumenEntregadoM3() + " m3 entregados. Solo se permite antes de que salga la primera remision.");
+        }
+        Obra obraNueva = obraRepository.findById(request.getNuevaObraId())
+                .orElseThrow(() -> new ResourceNotFoundException("Obra no encontrada: " + request.getNuevaObraId()));
+
+        Long obraAnteriorId = pedido.getObra() != null ? pedido.getObra().getId() : null;
+        pedido.setObra(obraNueva);
+        String usuario = principal != null ? principal.user() : null;
+        pedido.setActualizadoPorUsuario(usuario);
+        pedido.setActualizadoEn(LocalDateTime.now());
+        Pedido guardado = pedidoRepository.save(pedido);
+
+        bitacoraService.registrar("pedido", guardado.getId(), "cambio_obra",
+                "Obra cambiada de #" + obraAnteriorId + " a #" + obraNueva.getId() + " (" + obraNueva.getNombre() + ")", usuario);
+
+        return toResponse(guardado);
+    }
+
+    private static final Set<String> ESTATUS_BLOQUEAN_AJUSTE_IVA = Set.of("cancelado", "completo");
+
+    /** Agrega o quita el IVA de un pedido ya creado -- pedido explicito del usuario (2026-12-07):
+     * "el IVA si es posible, que tenga su opcion de agregar IVA o quitar IVA". A diferencia de
+     * volumenSolicitadoM3/condicionPago (bloqueados fuera de "pendiente de autorizacion" en
+     * actualizar()), esto puede necesitarse ya autorizado el pedido -- por eso vive en su propio
+     * endpoint con su propio permiso (pedidos.ajustar_iva) en vez de la regla general. Bloqueado
+     * solo en estatus terminales (cancelado/completo), para no alterar montos de algo ya cerrado. */
+    @Transactional
+    public PedidoResponse cambiarIva(Long id, CambiarIvaPedidoRequest request, JwtPrincipal principal, String bearerToken) {
+        Pedido pedido = buscarOFallar(id);
+        if (ESTATUS_BLOQUEAN_AJUSTE_IVA.contains(pedido.getEstatusGeneral())) {
+            throw new EstadoInvalidoException("No se puede ajustar el IVA de un pedido " + pedido.getEstatusGeneral());
+        }
+
+        PedidoDetalle lineaIvaExistente = pedidoDetalleRepository.findByPedidoId(id).stream()
+                .filter(l -> "otro".equals(l.getTipoLinea()) && l.getDescripcion() != null && l.getDescripcion().startsWith("IVA ("))
+                .findFirst().orElse(null);
+
+        String detalleBitacora;
+        if (Boolean.TRUE.equals(request.getAplicarIva())) {
+            if (lineaIvaExistente != null) {
+                throw new EstadoInvalidoException("El pedido " + id + " ya tiene IVA aplicado");
+            }
+            BigDecimal porcentajeIva;
+            try {
+                porcentajeIva = catalogoClient.obtenerTarifas(pedido.getPlantaId(), bearerToken).getPorcentajeIva();
+            } catch (Exception e) {
+                throw new EstadoInvalidoException("No se pudo obtener la tasa de IVA de la planta del pedido: " + e.getMessage());
+            }
+            if (porcentajeIva == null || porcentajeIva.signum() <= 0) {
+                throw new EstadoInvalidoException("La planta del pedido no tiene un % de IVA configurado");
+            }
+            BigDecimal subtotal = pedido.getSubtotal() != null ? pedido.getSubtotal() : BigDecimal.ZERO;
+            BigDecimal nuevoIva = subtotal.multiply(porcentajeIva).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+            pedido.setIva(nuevoIva);
+            pedido.setTotal(subtotal.add(nuevoIva));
+            pedidoDetalleRepository.save(PedidoDetalle.builder()
+                    .pedido(pedido)
+                    .tipoLinea("otro")
+                    .volumenSolicitadoM3(BigDecimal.ZERO)
+                    .volumenPendienteM3(BigDecimal.ZERO)
+                    .precioUnitarioBase(nuevoIva)
+                    .precioUnitario(nuevoIva)
+                    .precioTotal(nuevoIva)
+                    .descripcion("IVA (" + porcentajeIva + "%)")
+                    .build());
+            detalleBitacora = "Agrego IVA (" + porcentajeIva + "%, " + nuevoIva + ")";
+        } else {
+            if (lineaIvaExistente == null) {
+                throw new EstadoInvalidoException("El pedido " + id + " no tiene IVA aplicado");
+            }
+            BigDecimal ivaAnterior = pedido.getIva() != null ? pedido.getIva() : BigDecimal.ZERO;
+            pedidoDetalleRepository.delete(lineaIvaExistente);
+            pedido.setIva(BigDecimal.ZERO);
+            pedido.setTotal(pedido.getSubtotal() != null ? pedido.getSubtotal() : BigDecimal.ZERO);
+            detalleBitacora = "Quito IVA (" + ivaAnterior + ")";
+        }
+
+        String usuario = principal != null ? principal.user() : null;
+        pedido.setActualizadoPorUsuario(usuario);
+        pedido.setActualizadoEn(LocalDateTime.now());
+        Pedido guardado = pedidoRepository.save(pedido);
+
+        bitacoraService.registrar("pedido", guardado.getId(), "ajuste_iva", detalleBitacora, usuario);
 
         return toResponse(guardado);
     }
