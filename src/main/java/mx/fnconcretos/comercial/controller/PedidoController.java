@@ -53,7 +53,9 @@ public class PedidoController {
     }
 
     @GetMapping
-    @Operation(summary = "Buscar pedidos por cliente, planta, asesor, estatus general o folio (q, coincidencia parcial). "
+    @Operation(summary = "Buscar pedidos por cliente, planta, asesor, estatus general, folio (q, coincidencia parcial) "
+            + "o cotizacionId (el pedido generado por esa cotizacion, si existe -- para el enlace 'Ver pedido' desde la "
+            + "ficha de una cotizacion ya convertida). "
             + "desde/hasta filtran por fechaProgramada (para el informe de pedidos y ventas por periodo de Direccion). "
             + "tipoServicio (directo|bomba|olla) para encontrar pedidos de renta, ej. al dar de alta un arrendamiento de bomba u olla.")
     public List<PedidoResponse> listar(@RequestParam(required = false) Long clienteId,
@@ -64,8 +66,9 @@ public class PedidoController {
                                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
                                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta,
                                         @RequestParam(required = false) String tipoServicio,
+                                        @RequestParam(required = false) Long cotizacionId,
                                         @AuthenticationPrincipal JwtPrincipal principal) {
-        return pedidoService.listar(clienteId, estatusGeneral, q, plantaId, asesorId, desde, hasta, tipoServicio, principal);
+        return pedidoService.listar(clienteId, estatusGeneral, q, plantaId, asesorId, desde, hasta, tipoServicio, cotizacionId, principal);
     }
 
     @GetMapping("/{id}")
