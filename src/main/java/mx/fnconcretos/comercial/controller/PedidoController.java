@@ -6,6 +6,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import mx.fnconcretos.comercial.dto.request.AjustarVolumenPedidoRequest;
+import mx.fnconcretos.comercial.dto.request.CambiarIvaPedidoRequest;
+import mx.fnconcretos.comercial.dto.request.CambiarObraPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarPlantaPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarProductoPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CancelarPedidoRequest;
@@ -53,7 +55,9 @@ public class PedidoController {
     }
 
     @GetMapping
-    @Operation(summary = "Buscar pedidos por cliente, planta, asesor, estatus general o folio (q, coincidencia parcial). "
+    @Operation(summary = "Buscar pedidos por cliente, planta, asesor, estatus general, folio (q, coincidencia parcial) "
+            + "o cotizacionId (el pedido generado por esa cotizacion, si existe -- para el enlace 'Ver pedido' desde la "
+            + "ficha de una cotizacion ya convertida). "
             + "desde/hasta filtran por fechaProgramada (para el informe de pedidos y ventas por periodo de Direccion). "
             + "tipoServicio (directo|bomba|olla) para encontrar pedidos de renta, ej. al dar de alta un arrendamiento de bomba u olla.")
     public List<PedidoResponse> listar(@RequestParam(required = false) Long clienteId,
@@ -64,8 +68,9 @@ public class PedidoController {
                                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate desde,
                                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hasta,
                                         @RequestParam(required = false) String tipoServicio,
+                                        @RequestParam(required = false) Long cotizacionId,
                                         @AuthenticationPrincipal JwtPrincipal principal) {
-        return pedidoService.listar(clienteId, estatusGeneral, q, plantaId, asesorId, desde, hasta, tipoServicio, principal);
+        return pedidoService.listar(clienteId, estatusGeneral, q, plantaId, asesorId, desde, hasta, tipoServicio, cotizacionId, principal);
     }
 
     @GetMapping("/{id}")
@@ -138,6 +143,25 @@ public class PedidoController {
     public PedidoResponse cambiarPlanta(@PathVariable Long id, @Valid @RequestBody CambiarPlantaPedidoRequest request,
                                          @AuthenticationPrincipal JwtPrincipal principal) {
         return pedidoService.cambiarPlanta(id, request, principal);
+    }
+
+    @PatchMapping("/{id}/obra")
+    @Operation(summary = "Reasignar la obra de entrega del pedido. Solo permitido mientras el pedido no tenga nada "
+            + "entregado (antes de que salga la primera remision).")
+    public PedidoResponse cambiarObra(@PathVariable Long id, @Valid @RequestBody CambiarObraPedidoRequest request,
+                                       @AuthenticationPrincipal JwtPrincipal principal) {
+        return pedidoService.cambiarObra(id, request, principal);
+    }
+
+    @PatchMapping("/{id}/iva")
+    @PreAuthorize("hasAuthority('pedidos.ajustar_iva')")
+    @Operation(summary = "Agregar o quitar el IVA de un pedido ya creado (aplicarIva=true/false) -- corrección fiscal "
+            + "que puede necesitarse ya autorizado el pedido; requiere permiso pedidos.ajustar_iva. 409 si ya tiene/"
+            + "no tiene IVA segun el caso, o si el pedido esta cancelado/completo.")
+    public PedidoResponse cambiarIva(@PathVariable Long id, @Valid @RequestBody CambiarIvaPedidoRequest request,
+                                      @AuthenticationPrincipal JwtPrincipal principal,
+                                      @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
+        return pedidoService.cambiarIva(id, request, principal, authorization);
     }
 
     @PostMapping("/{id}/enviar-whatsapp-seguimiento")
