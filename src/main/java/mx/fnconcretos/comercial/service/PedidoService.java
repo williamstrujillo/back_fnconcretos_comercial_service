@@ -408,6 +408,7 @@ public class PedidoService {
 
         Long productoAnterior = linea.getProductoId();
         BigDecimal precioAnterior = linea.getPrecioUnitario();
+        BigDecimal precioTotalAnterior = linea.getPrecioTotal();
 
         linea.setProductoId(request.getNuevoProductoId());
         linea.setPrecioUnitarioBase(request.getNuevoPrecioUnitario());
@@ -415,11 +416,19 @@ public class PedidoService {
         linea.setPrecioTotal(request.getNuevoPrecioUnitario().multiply(linea.getVolumenSolicitadoM3()).setScale(2, RoundingMode.HALF_UP));
         pedidoDetalleRepository.save(linea);
 
+        // Hallazgo real (2026-12-08): a diferencia de ajustarVolumen, este metodo nunca llamaba a
+        // recalcularTotalesPorDeltaSubtotal -- el header (subtotal/iva/total) se quedaba con el
+        // precio del producto anterior para siempre, mientras que montoTotal (suma en vivo de las
+        // lineas, ver toResponse) si reflejaba el cambio -- esa diferencia es justo lo que se veia
+        // en "Lineas del pedido" (Subtotal/Total del header) vs "Estatus de pago" (montoTotal real).
+        recalcularTotalesPorDeltaSubtotal(pedido, linea.getPrecioTotal().subtract(precioTotalAnterior));
+        Pedido guardado = pedidoRepository.save(pedido);
+
         String detalle = "Producto de la linea " + detalleId + " cambiado de #" + productoAnterior + " ($" + precioAnterior
                 + "/m3) a #" + request.getNuevoProductoId() + " ($" + request.getNuevoPrecioUnitario() + "/m3). Motivo: " + request.getMotivo();
         bitacoraService.registrar("pedido", pedido.getId(), "cambio_producto", detalle, principal != null ? principal.user() : null);
 
-        return toResponse(pedido);
+        return toResponse(guardado);
     }
 
     @Transactional
