@@ -136,6 +136,17 @@ public class PedidoController {
         return pedidoService.cambiarProducto(id, detalleId, request, principal);
     }
 
+    @PatchMapping("/{id}/recalcular-totales")
+    @PreAuthorize("hasAuthority('pedidos.ajustar_iva')")
+    @Operation(summary = "Recalcular subtotal/iva/total del pedido desde la suma real de sus lineas actuales",
+            description = "Herramienta de correccion para un pedido cuyo header (subtotal/total) quedo desincronizado "
+                    + "de sus lineas -- ej. por el bug historico de cambiar-producto (ya corregido hacia adelante, "
+                    + "2026-12-08) que no recalculaba el header. No modifica ninguna linea, solo recalcula el "
+                    + "encabezado desde lo que ya esta ahi.")
+    public PedidoResponse recalcularTotales(@PathVariable Long id, @AuthenticationPrincipal JwtPrincipal principal) {
+        return pedidoService.recalcularTotales(id, principal);
+    }
+
     @PatchMapping("/{id}/planta")
     @Operation(summary = "Reasignar la planta que surte el pedido -- desde Previa de programación, ventas puede mover "
             + "un pedido de planta sin pedírselo a Dirección. Solo permitido mientras el pedido no tenga nada "
