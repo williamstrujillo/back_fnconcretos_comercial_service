@@ -40,9 +40,13 @@ public class AutorizacionService {
     /** Rechazar (a diferencia de aprobar) se permite un paso mas adelante de lo normal -- pedido
      * explicito del usuario (2026-12-08): un pago ya aprobado (pedido ya en
      * pendiente_autorizacion_logistica) debe poder rechazarse igual, y lo mismo con logistica ya
-     * aprobada (pedido ya en "autorizado"). Aprobar sigue exigiendo el estatus exacto de siempre --
-     * esto solo abre la puerta de atras para deshacer una aprobacion antes de que el pedido pase a
-     * reparto real (programado/parcial/completo quedan fuera a proposito). */
+     * aprobada (pedido ya en "autorizado"). Aprobar sigue exigiendo el estatus exacto de siempre,
+     * CON UNA EXCEPCION simetrica (ver puedeAprobarDesdeRechazado en autorizarPago/
+     * autorizarLogistica): si lo que dejo al pedido en "rechazado" fue justo ese mismo paso (pago o
+     * logistica, segun cual), tambien se puede re-aprobar desde ahi -- mismo pedido explicito,
+     * corregir una autorizacion equivocada sin dejar el pedido varado en "rechazado" para siempre.
+     * En ambos sentidos, programado/parcial/completo quedan fuera a proposito (ya hay reparto real
+     * en curso). */
     private static final Set<String> ESTATUS_PERMITEN_RECHAZAR_PAGO =
             Set.of("pendiente_autorizacion_pago", "pendiente_autorizacion_logistica");
     private static final Set<String> ESTATUS_PERMITEN_RECHAZAR_LOGISTICA =
@@ -82,7 +86,15 @@ public class AutorizacionService {
     public AutorizacionResponse autorizarPago(Long pedidoId, AutorizarRequest request, Long autorizadoPor, String actualizadoPorUsuario, String bearerToken) {
         Pedido pedido = pedidoService.buscarOFallar(pedidoId);
         boolean esRechazo = RECHAZADO.equals(request.getResultado());
-        Set<String> estatusValidos = esRechazo ? ESTATUS_PERMITEN_RECHAZAR_PAGO : Set.of("pendiente_autorizacion_pago");
+        // Reversa simetrica del rechazo: si lo que mando al pedido a "rechazado" fue justo el pago
+        // (no la logistica), tambien se puede re-aprobar desde ahi -- mismo criterio que ya se
+        // permite rechazar un pago que ya estaba aprobado. Pedido explicito del usuario
+        // (2026-12-08): corregir una autorizacion de pago equivocada sin dejar el pedido varado.
+        boolean puedeAprobarDesdeRechazado = "rechazado".equals(pedido.getEstatusGeneral())
+                && RECHAZADO.equals(pedido.getEstatusPagoAutorizacion());
+        Set<String> estatusValidos = esRechazo
+                ? ESTATUS_PERMITEN_RECHAZAR_PAGO
+                : (puedeAprobarDesdeRechazado ? Set.of("pendiente_autorizacion_pago", "rechazado") : Set.of("pendiente_autorizacion_pago"));
         if (!estatusValidos.contains(pedido.getEstatusGeneral())) {
             throw new EstadoInvalidoException("El pedido " + pedidoId + " no esta en un estatus donde se pueda "
                     + (esRechazo ? "rechazar" : "autorizar") + " el pago (estatus actual: " + pedido.getEstatusGeneral() + ")");
@@ -95,6 +107,7 @@ public class AutorizacionService {
         if (APROBADO.equals(request.getResultado())) {
             pedido.setEstatusPagoAutorizacion(APROBADO);
             pedido.setEstatusGeneral("pendiente_autorizacion_logistica");
+            pedido.setMotivoRechazo(null);
             notificarAsesor(pedido, "Pago autorizado",
                     "El pago del pedido " + pedido.getFolio() + " fue autorizado, esta pendiente de autorizacion de logistica.", bearerToken);
             bitacoraService.registrar("pedido", pedido.getId(), "autorizacion_pago", "Autorizo el pago", actualizadoPorUsuario);
@@ -116,7 +129,13 @@ public class AutorizacionService {
     public AutorizacionResponse autorizarLogistica(Long pedidoId, AutorizarRequest request, Long autorizadoPor, String actualizadoPorUsuario, String bearerToken) {
         Pedido pedido = pedidoService.buscarOFallar(pedidoId);
         boolean esRechazo = RECHAZADO.equals(request.getResultado());
-        Set<String> estatusValidos = esRechazo ? ESTATUS_PERMITEN_RECHAZAR_LOGISTICA : Set.of("pendiente_autorizacion_logistica");
+        // Mismo criterio simetrico que autorizarPago: si lo que rechazo el pedido fue la logistica
+        // (no el pago), se puede re-aprobar desde "rechazado".
+        boolean puedeAprobarDesdeRechazado = "rechazado".equals(pedido.getEstatusGeneral())
+                && RECHAZADO.equals(pedido.getEstatusLogisticaAutorizacion());
+        Set<String> estatusValidos = esRechazo
+                ? ESTATUS_PERMITEN_RECHAZAR_LOGISTICA
+                : (puedeAprobarDesdeRechazado ? Set.of("pendiente_autorizacion_logistica", "rechazado") : Set.of("pendiente_autorizacion_logistica"));
         if (!estatusValidos.contains(pedido.getEstatusGeneral())) {
             throw new EstadoInvalidoException("El pedido " + pedidoId + " no esta en un estatus donde se pueda "
                     + (esRechazo ? "rechazar" : "autorizar") + " la logistica (estatus actual: " + pedido.getEstatusGeneral() + ")");
@@ -129,6 +148,7 @@ public class AutorizacionService {
         if (APROBADO.equals(request.getResultado())) {
             pedido.setEstatusLogisticaAutorizacion(APROBADO);
             pedido.setEstatusGeneral("autorizado");
+            pedido.setMotivoRechazo(null);
             notificarAsesor(pedido, "Pedido autorizado",
                     "El pedido " + pedido.getFolio() + " ya quedo autorizado y listo para programar entrega.", bearerToken);
             notificarClienteConfirmacion(pedido, bearerToken);
