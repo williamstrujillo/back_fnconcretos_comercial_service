@@ -248,6 +248,54 @@ public class PedidoService {
     }
 
     /**
+     * Herramienta de correccion: recalcula subtotal/iva/total del header DESDE CERO, sumando el
+     * precioTotal real de las lineas actuales -- a diferencia de recalcularTotalesPorDeltaSubtotal
+     * (que ajusta el header existente por una diferencia, pensado para usarse junto con el cambio
+     * que la provoca), este no asume que el header de partida sea confiable. Pensado para pedidos
+     * que quedaron con el header desincronizado de sus lineas por el bug historico de cambiarProducto
+     * (hallazgo real, 2026-12-08: cambiarProducto nunca llamaba a recalcularTotalesPorDeltaSubtotal
+     * antes de este fix, asi que cualquier pedido donde se uso esa funcion antes del fix puede seguir
+     * con el header viejo aunque las lineas ya esten bien). No toca ninguna linea.
+     */
+    @Transactional
+    public PedidoResponse recalcularTotales(Long id, JwtPrincipal principal) {
+        Pedido pedido = buscarOFallar(id);
+        List<PedidoDetalle> lineas = pedidoDetalleRepository.findByPedidoId(id);
+
+        BigDecimal nuevoSubtotal = lineas.stream()
+                .filter(l -> !esLineaIva(l))
+                .map(PedidoDetalle::getPrecioTotal)
+                .filter(p -> p != null)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal nuevoIva = lineas.stream()
+                .filter(PedidoService::esLineaIva)
+                .map(PedidoDetalle::getPrecioTotal)
+                .filter(p -> p != null)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal subtotalAnterior = pedido.getSubtotal();
+        BigDecimal totalAnterior = pedido.getTotal();
+
+        pedido.setSubtotal(nuevoSubtotal);
+        pedido.setIva(nuevoIva);
+        pedido.setTotal(nuevoSubtotal.add(nuevoIva));
+        pedido.setActualizadoPorUsuario(principal != null ? principal.user() : null);
+        pedido.setActualizadoEn(LocalDateTime.now());
+        Pedido guardado = pedidoRepository.save(pedido);
+
+        bitacoraService.registrar("pedido", id, "recalculo_totales",
+                "Recalculo subtotal/total desde las lineas reales (antes: subtotal=" + subtotalAnterior + ", total=" + totalAnterior
+                        + "; ahora: subtotal=" + nuevoSubtotal + ", total=" + guardado.getTotal() + ")",
+                principal != null ? principal.user() : null);
+
+        return toResponse(guardado);
+    }
+
+    private static boolean esLineaIva(PedidoDetalle linea) {
+        return "otro".equals(linea.getTipoLinea()) && linea.getDescripcion() != null && linea.getDescripcion().startsWith("IVA (");
+    }
+
+    /**
      * Llamado desde operaciones-service cuando se firma una remision de entrega.
      * Acumula el volumen entregado y avanza estatusGeneral a parcial/completo.
      */
