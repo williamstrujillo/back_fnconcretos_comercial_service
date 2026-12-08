@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 @Slf4j
 @Service
@@ -35,6 +36,17 @@ public class AutorizacionService {
 
     private static final String APROBADO = "aprobado";
     private static final String RECHAZADO = "rechazado";
+
+    /** Rechazar (a diferencia de aprobar) se permite un paso mas adelante de lo normal -- pedido
+     * explicito del usuario (2026-12-08): un pago ya aprobado (pedido ya en
+     * pendiente_autorizacion_logistica) debe poder rechazarse igual, y lo mismo con logistica ya
+     * aprobada (pedido ya en "autorizado"). Aprobar sigue exigiendo el estatus exacto de siempre --
+     * esto solo abre la puerta de atras para deshacer una aprobacion antes de que el pedido pase a
+     * reparto real (programado/parcial/completo quedan fuera a proposito). */
+    private static final Set<String> ESTATUS_PERMITEN_RECHAZAR_PAGO =
+            Set.of("pendiente_autorizacion_pago", "pendiente_autorizacion_logistica");
+    private static final Set<String> ESTATUS_PERMITEN_RECHAZAR_LOGISTICA =
+            Set.of("pendiente_autorizacion_logistica", "autorizado");
     private static final Locale LOCALE_MX = new Locale("es", "MX");
     private static final DateTimeFormatter FORMATO_FECHA_ENTREGA = DateTimeFormatter.ofPattern("d 'de' MMMM", LOCALE_MX);
 
@@ -69,9 +81,11 @@ public class AutorizacionService {
     @Transactional
     public AutorizacionResponse autorizarPago(Long pedidoId, AutorizarRequest request, Long autorizadoPor, String actualizadoPorUsuario, String bearerToken) {
         Pedido pedido = pedidoService.buscarOFallar(pedidoId);
-        if (!"pendiente_autorizacion_pago".equals(pedido.getEstatusGeneral())) {
-            throw new EstadoInvalidoException("El pedido " + pedidoId + " no esta pendiente de autorizacion de pago (estatus actual: "
-                    + pedido.getEstatusGeneral() + ")");
+        boolean esRechazo = RECHAZADO.equals(request.getResultado());
+        Set<String> estatusValidos = esRechazo ? ESTATUS_PERMITEN_RECHAZAR_PAGO : Set.of("pendiente_autorizacion_pago");
+        if (!estatusValidos.contains(pedido.getEstatusGeneral())) {
+            throw new EstadoInvalidoException("El pedido " + pedidoId + " no esta en un estatus donde se pueda "
+                    + (esRechazo ? "rechazar" : "autorizar") + " el pago (estatus actual: " + pedido.getEstatusGeneral() + ")");
         }
 
         PedidoAutorizacion autorizacion = registrarAutorizacion(pedido, "pago", request, autorizadoPor);
@@ -101,9 +115,11 @@ public class AutorizacionService {
     @Transactional
     public AutorizacionResponse autorizarLogistica(Long pedidoId, AutorizarRequest request, Long autorizadoPor, String actualizadoPorUsuario, String bearerToken) {
         Pedido pedido = pedidoService.buscarOFallar(pedidoId);
-        if (!"pendiente_autorizacion_logistica".equals(pedido.getEstatusGeneral())) {
-            throw new EstadoInvalidoException("El pedido " + pedidoId + " no esta pendiente de autorizacion de logistica (estatus actual: "
-                    + pedido.getEstatusGeneral() + ")");
+        boolean esRechazo = RECHAZADO.equals(request.getResultado());
+        Set<String> estatusValidos = esRechazo ? ESTATUS_PERMITEN_RECHAZAR_LOGISTICA : Set.of("pendiente_autorizacion_logistica");
+        if (!estatusValidos.contains(pedido.getEstatusGeneral())) {
+            throw new EstadoInvalidoException("El pedido " + pedidoId + " no esta en un estatus donde se pueda "
+                    + (esRechazo ? "rechazar" : "autorizar") + " la logistica (estatus actual: " + pedido.getEstatusGeneral() + ")");
         }
 
         PedidoAutorizacion autorizacion = registrarAutorizacion(pedido, "logistica", request, autorizadoPor);
