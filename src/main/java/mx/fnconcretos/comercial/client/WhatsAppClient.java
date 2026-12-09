@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -20,7 +21,16 @@ import java.util.Map;
  * Cliente hacia la API de WhatsApp Business de Meta (Cloud API) para notificar a clientes finales
  * (ej. "tu cotizacion ya esta lista"). A diferencia de ComercialClient/CatalogoClient/NotificacionClient
  * (llamadas entre microservicios propios con el JWT del usuario), este es un servicio externo de
- * terceros con su propio token (WHATSAPP_ACCESS_TOKEN) — nunca el JWT interno.
+ * terceros con su propio token.
+ *
+ * La credencial real (baseUrl/phoneNumberId/accessToken) se resuelve en CADA llamada vía
+ * AuthClient.obtenerCredencialesWhatsappActivas() (gestión de claves, ver auth-service
+ * ConfiguracionWhatsappService) -- pedido explicito del usuario (2026-12-09): que todo pase por la
+ * tabla de credenciales en vez del application.properties fijo. Se cachea CACHE_TTL_SEGUNDOS para
+ * no golpear auth-service en cada mensaje. Si auth-service no tiene ninguna credencial activa
+ * configurada todavia (null) o la llamada falla, cae de regreso a whatsapp.base-url/phone-number-id/
+ * access-token (application.properties) -- nunca se quitaron esas properties, quedan como
+ * respaldo/historial, ver WHATSAPP_* en application.properties.
  *
  * Un mensaje de negocio hacia un numero que no le ha escrito a la cuenta en las ultimas 24h SOLO
  * puede enviarse como "template" (plantilla) previamente aprobada por Meta — no se puede mandar
@@ -30,17 +40,51 @@ import java.util.Map;
 @Component
 public class WhatsAppClient {
 
-    private final RestClient restClient;
-    private final String phoneNumberId;
-    private final String accessToken;
+    private static final long CACHE_TTL_SEGUNDOS = 60;
+
+    private final AuthClient authClient;
+    private final String baseUrlRespaldo;
+    private final String phoneNumberIdRespaldo;
+    private final String accessTokenRespaldo;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public WhatsAppClient(@Value("${whatsapp.base-url}") String baseUrl,
-                           @Value("${whatsapp.phone-number-id}") String phoneNumberId,
-                           @Value("${whatsapp.access-token}") String accessToken) {
-        this.restClient = RestClient.builder().baseUrl(baseUrl).build();
-        this.phoneNumberId = phoneNumberId;
-        this.accessToken = accessToken;
+    private volatile Credenciales credencialesCacheadas;
+    private volatile Instant cacheadasEn;
+
+    public WhatsAppClient(AuthClient authClient,
+                           @Value("${whatsapp.base-url}") String baseUrlRespaldo,
+                           @Value("${whatsapp.phone-number-id}") String phoneNumberIdRespaldo,
+                           @Value("${whatsapp.access-token}") String accessTokenRespaldo) {
+        this.authClient = authClient;
+        this.baseUrlRespaldo = baseUrlRespaldo;
+        this.phoneNumberIdRespaldo = phoneNumberIdRespaldo;
+        this.accessTokenRespaldo = accessTokenRespaldo;
+    }
+
+    private record Credenciales(String baseUrl, String phoneNumberId, String accessToken) {
+    }
+
+    /** Resuelve la credencial activa de la gestión de claves (auth-service), cacheada
+     * CACHE_TTL_SEGUNDOS para no golpear auth-service en cada envío. Nunca lanza -- si
+     * auth-service no responde o no hay ninguna credencial activa, cae de regreso a la
+     * configuración de respaldo (application.properties). */
+    private Credenciales resolverCredenciales() {
+        Instant ahora = Instant.now();
+        if (credencialesCacheadas != null && cacheadasEn != null
+                && ahora.isBefore(cacheadasEn.plusSeconds(CACHE_TTL_SEGUNDOS))) {
+            return credencialesCacheadas;
+        }
+        try {
+            AuthClient.WhatsappCredencialesInfo activa = authClient.obtenerCredencialesWhatsappActivas();
+            if (activa != null && activa.getAccessToken() != null && !activa.getAccessToken().isBlank()) {
+                credencialesCacheadas = new Credenciales(activa.getBaseUrl(), activa.getPhoneNumberId(), activa.getAccessToken());
+                cacheadasEn = ahora;
+                return credencialesCacheadas;
+            }
+        } catch (Exception e) {
+            log.warn("No se pudo resolver la credencial activa de WhatsApp desde auth-service, usando configuración de respaldo: {}", e.getMessage());
+        }
+        return new Credenciales(baseUrlRespaldo, phoneNumberIdRespaldo, accessTokenRespaldo);
     }
 
     /**
@@ -58,8 +102,10 @@ public class WhatsAppClient {
      */
     public void enviarPlantilla(String telefonoDestino, String nombrePlantilla, String idiomaCodigo,
                                  List<String> parametros, String parametroBoton) {
-        if (phoneNumberId == null || phoneNumberId.isBlank() || accessToken == null || accessToken.isBlank()) {
-            throw new IllegalStateException("WhatsApp no esta configurado (WHATSAPP_PHONE_NUMBER_ID/WHATSAPP_ACCESS_TOKEN)");
+        Credenciales credenciales = resolverCredenciales();
+        if (credenciales.phoneNumberId() == null || credenciales.phoneNumberId().isBlank()
+                || credenciales.accessToken() == null || credenciales.accessToken().isBlank()) {
+            throw new IllegalStateException("WhatsApp no esta configurado -- agrega y activa una credencial en Administración / Dirección → WhatsApp Business");
         }
 
         List<Map<String, Object>> componentes = new ArrayList<>();
@@ -93,9 +139,10 @@ public class WhatsAppClient {
         body.put("template", template);
 
         try {
-            restClient.post()
-                    .uri("/{phoneNumberId}/messages", phoneNumberId)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+            RestClient.builder().baseUrl(credenciales.baseUrl()).build()
+                    .post()
+                    .uri("/{phoneNumberId}/messages", credenciales.phoneNumberId())
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + credenciales.accessToken())
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(body)
                     .retrieve()

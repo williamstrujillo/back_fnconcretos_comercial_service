@@ -37,8 +37,30 @@ public class AuthClient {
         return usuarios != null ? usuarios : List.of();
     }
 
+    /** Credencial de WhatsApp activa en la gestión de claves (auth-service) -- la consume
+     * WhatsAppClient en vez de usar fijo lo del application.properties. null si no hay ninguna
+     * activa configurada todavía (el caller cae de regreso a su configuración de respaldo). */
+    public WhatsappCredencialesInfo obtenerCredencialesWhatsappActivas() {
+        try {
+            return restClient.get()
+                    .uri("/whatsapp-credenciales/activa")
+                    .header("X-Internal-Service-Key", claveServicioInterno)
+                    .retrieve()
+                    .body(WhatsappCredencialesInfo.class);
+        } catch (org.springframework.web.client.HttpClientErrorException.NotFound e) {
+            return null;
+        }
+    }
+
     @Data
     public static class UsuarioInfo {
         private Long id;
+    }
+
+    @Data
+    public static class WhatsappCredencialesInfo {
+        private String baseUrl;
+        private String phoneNumberId;
+        private String accessToken;
     }
 }
