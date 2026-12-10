@@ -571,7 +571,11 @@ public class CotizacionService {
                 .distanciaKm(cotizacion.getDistanciaKm())
                 .zonaPrecio(cotizacion.getZonaPrecio())
                 .porcentajeRecargoForaneo(cotizacion.getPorcentajeRecargoForaneo())
-                .condicionPago(request.getCondicionPago())
+                // condicionPago ya no es obligatoria en el request (pedido explicito del usuario,
+                // 2026-12-10: "solo como informativo") -- si se omite, cae en el default real de
+                // Pedido.condicionPago ("liquidado") en vez de pasar null a una columna NOT NULL.
+                .condicionPago(request.getCondicionPago() != null && !request.getCondicionPago().isBlank()
+                        ? request.getCondicionPago() : "liquidado")
                 .diasCredito(request.getDiasCredito())
                 .condicionesSnapshot(cotizacion.getCondicionesSnapshot())
                 .subtotal(cotizacion.getSubtotal())
