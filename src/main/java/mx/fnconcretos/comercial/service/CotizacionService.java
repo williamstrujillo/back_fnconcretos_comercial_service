@@ -526,6 +526,19 @@ public class CotizacionService {
     }
 
     @Transactional
+    /** Precio real por m3 ya cobrado en esta linea (precioTotal/volumen) -- a diferencia de
+     * CotizacionDetalle.precioUnitario (precio ANTES del descuento/margen negociado, ver
+     * calcularLineas), este es el que debe heredar PedidoDetalle para que un ajuste de volumen
+     * posterior (PedidoService.ajustarVolumen) siga cobrando la tarifa realmente negociada. Si el
+     * volumen es 0 (no deberia pasar en una linea facturable) se regresa el precioUnitario tal
+     * cual, para no dividir entre cero. */
+    private BigDecimal precioUnitarioEfectivo(CotizacionDetalle linea) {
+        if (linea.getVolumenM3() == null || linea.getVolumenM3().signum() == 0) {
+            return linea.getPrecioUnitario();
+        }
+        return linea.getPrecioTotal().divide(linea.getVolumenM3(), 2, RoundingMode.HALF_UP);
+    }
+
     public PedidoResponse convertirAPedido(Long id, ConvertirPedidoRequest request, JwtPrincipal principal, String bearerToken) {
         Cotizacion cotizacion = buscarPropiaOFallar(id, principal);
         if (!"listo".equals(cotizacion.getEstatus())) {
@@ -581,7 +594,17 @@ public class CotizacionService {
                         .volumenSolicitadoM3(linea.getVolumenM3())
                         .volumenPendienteM3(linea.getVolumenM3())
                         .precioUnitarioBase(linea.getPrecioUnitarioBase())
-                        .precioUnitario(linea.getPrecioUnitario())
+                        // precioUnitarioEfectivo (no linea.getPrecioUnitario()): CotizacionDetalle.
+                        // precioUnitario es el precio ANTES del descuento/margen negociado (ver
+                        // calcularLineas -- precioTotal ya trae el descuento aplicado, precioUnitario
+                        // no). PedidoDetalle no tiene columna de descuento, asi que su precioUnitario
+                        // debe ser el precio REAL ya con descuento, o un ajuste de volumen posterior
+                        // (PedidoService.ajustarVolumen, que recalcula precioTotal = precioUnitario *
+                        // volumen) perderia el descuento negociado. Hallazgo real del usuario
+                        // (2026-12-10): pedido con -9% de ajuste de margen en la cotizacion
+                        // ($2,533.66 -> $2,324.46/m3) que, tras un ajuste de volumen, volvio a cobrar
+                        // el precio base sin descuento.
+                        .precioUnitario(precioUnitarioEfectivo(linea))
                         .precioTotal(linea.getPrecioTotal())
                         .descripcion(linea.getDescripcion())
                         .build())
