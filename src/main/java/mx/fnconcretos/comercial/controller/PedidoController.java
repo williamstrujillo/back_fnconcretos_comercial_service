@@ -136,6 +136,16 @@ public class PedidoController {
         return pedidoService.cambiarProducto(id, detalleId, request, principal);
     }
 
+    @DeleteMapping("/{id}/detalle/{detalleId}")
+    @PreAuthorize("hasAuthority('pedidos.eliminar_linea')")
+    @Operation(summary = "Elimina por completo una linea del pedido (producto o servicio) y recalcula subtotal/iva/"
+            + "total -- requiere permiso pedidos.eliminar_linea (por ahora solo Direccion/Supervisor). Solo mientras "
+            + "la linea no tenga nada entregado y no sea la unica linea real del pedido.")
+    public PedidoResponse eliminarLinea(@PathVariable Long id, @PathVariable Long detalleId,
+                                         @AuthenticationPrincipal JwtPrincipal principal) {
+        return pedidoService.eliminarLinea(id, detalleId, principal);
+    }
+
     @PatchMapping("/{id}/recalcular-totales")
     @PreAuthorize("hasAuthority('pedidos.ajustar_iva')")
     @Operation(summary = "Recalcular subtotal/iva/total del pedido desde la suma real de sus lineas actuales",

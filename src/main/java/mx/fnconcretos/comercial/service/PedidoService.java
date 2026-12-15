@@ -479,6 +479,77 @@ public class PedidoService {
         return toResponse(guardado);
     }
 
+    /** Elimina por completo una linea del pedido (producto o servicio) -- pedido explicito del
+     * usuario (2026-12-16): "tener el botón de quitar el producto o servicio en lineas del pedido,
+     * solo con permisos autorizados... y que ajuste los totales". Requiere permiso
+     * pedidos.eliminar_linea (por ahora solo otorgado a Direccion/Supervisor, ver auth-service).
+     *
+     * Mismas guardas que cambiarProducto: solo mientras la linea no tenga nada entregado (antes de
+     * que salga la primera remision) -- eliminar una linea ya facturada/entregada rompería la
+     * trazabilidad de esa remision. La linea sintetica de IVA ("otro", ver esLineaIva) no se puede
+     * eliminar aqui, se maneja aparte con /pedidos/{id}/iva. Tampoco se permite dejar el pedido sin
+     * ninguna linea real -- para eso existe cancelar().
+     */
+    @Transactional
+    public PedidoResponse eliminarLinea(Long id, Long detalleId, JwtPrincipal principal) {
+        Pedido pedido = buscarOFallar(id);
+        PedidoDetalle linea = pedidoDetalleRepository.findById(detalleId)
+                .filter(l -> l.getPedido().getId().equals(id))
+                .orElseThrow(() -> new ResourceNotFoundException("La linea " + detalleId + " no pertenece al pedido " + id));
+
+        if (List.of("cancelado", "completo").contains(pedido.getEstatusGeneral())) {
+            throw new EstadoInvalidoException("No se puede eliminar lineas de un pedido " + pedido.getEstatusGeneral());
+        }
+        if (esLineaIva(linea)) {
+            throw new IllegalArgumentException("La linea de IVA no se elimina aqui -- usa /pedidos/{id}/iva (aplicarIva=false)");
+        }
+        BigDecimal entregado = linea.getVolumenEntregadoM3();
+        if (entregado != null && entregado.signum() > 0) {
+            throw new EstadoInvalidoException("No se puede eliminar la linea " + detalleId + ": ya tiene " + entregado
+                    + " m3 entregados. Solo se permite antes de que salga la primera remision.");
+        }
+
+        long otrasLineasReales = pedidoDetalleRepository.findByPedidoId(id).stream()
+                .filter(l -> !esLineaIva(l) && !l.getId().equals(detalleId))
+                .count();
+        if (otrasLineasReales == 0) {
+            throw new EstadoInvalidoException("No se puede eliminar la unica linea del pedido " + id + " -- cancela el pedido en su lugar.");
+        }
+
+        BigDecimal precioTotalAnterior = linea.getPrecioTotal() != null ? linea.getPrecioTotal() : BigDecimal.ZERO;
+        String descripcionLinea = descripcionLineaParaBitacora(linea);
+        pedidoDetalleRepository.delete(linea);
+
+        recalcularTotalesPorDeltaSubtotal(pedido, precioTotalAnterior.negate());
+
+        List<PedidoDetalle> lineasProducto = pedidoDetalleRepository.findByPedidoId(id).stream()
+                .filter(l -> "producto".equals(l.getTipoLinea()))
+                .toList();
+        BigDecimal sumSolicitado = lineasProducto.stream().map(PedidoDetalle::getVolumenSolicitadoM3).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal sumPendiente = lineasProducto.stream().map(PedidoDetalle::getVolumenPendienteM3).reduce(BigDecimal.ZERO, BigDecimal::add);
+        pedido.setVolumenSolicitadoM3(sumSolicitado);
+        pedido.setVolumenPendienteM3(sumPendiente);
+        pedido.setActualizadoPorUsuario(principal != null ? principal.user() : null);
+        pedido.setActualizadoEn(LocalDateTime.now());
+
+        Pedido guardado = pedidoRepository.save(pedido);
+
+        String detalleBitacora = "Se elimino la linea " + detalleId + " (" + descripcionLinea + ", $" + precioTotalAnterior + ")";
+        bitacoraService.registrar("pedido", guardado.getId(), "eliminar_linea", detalleBitacora, principal != null ? principal.user() : null);
+
+        return toResponse(guardado);
+    }
+
+    private String descripcionLineaParaBitacora(PedidoDetalle linea) {
+        String tipo = linea.getTipoLinea() != null ? linea.getTipoLinea() : "producto";
+        return switch (tipo) {
+            case "producto" -> "producto #" + linea.getProductoId();
+            case "bombeo" -> "bombeo (servicio #" + linea.getServicioBombeoId() + ")";
+            case "servicio_adicional" -> "servicio adicional #" + linea.getServicioAdicionalId();
+            default -> linea.getDescripcion() != null ? tipo + ": " + linea.getDescripcion() : tipo;
+        };
+    }
+
     @Transactional
     public PedidoResponse cambiarPlanta(Long id, CambiarPlantaPedidoRequest request, JwtPrincipal principal) {
         Pedido pedido = buscarOFallar(id);
