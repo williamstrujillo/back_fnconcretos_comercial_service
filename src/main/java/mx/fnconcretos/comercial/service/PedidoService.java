@@ -355,11 +355,14 @@ public class PedidoService {
     private static final Set<String> TIPOS_LINEA_VOLUMEN_AJUSTABLE =
             Set.of("producto", "bombeo", "servicio_adicional", "flete_vacio", "vacio_bombeo");
 
-    /** Tipos de linea cuyo precio unitario tambien se puede renegociar (no solo el volumen) -- a
-     * diferencia de producto/bombeo/servicio_adicional, que cobran el precio fijo del catalogo,
-     * "Minimo de vacio"/"Minimo de bombeo" es un cargo manual sin catalogo detras, asi que su precio
-     * tambien es ajustable. Pedido explicito del usuario (2026-12-05). */
-    private static final Set<String> TIPOS_LINEA_PRECIO_AJUSTABLE = Set.of("flete_vacio", "vacio_bombeo");
+    /** Tipos de linea cuyo precio unitario tambien se puede renegociar (no solo el volumen).
+     * Originalmente solo "flete_vacio"/"vacio_bombeo" (cargo manual sin catalogo detras, a
+     * diferencia de producto/bombeo/servicio_adicional que cobran el precio fijo del catalogo) --
+     * 2026-12-05. Ampliado a producto/bombeo/servicio_adicional -- pedido explicito del usuario
+     * (2026-12-17): poder renegociar tambien el precio de catalogo linea por linea (ej. descuento
+     * puntual) y que recalcule subtotal/iva/total, mismo mecanismo que ya usa ajustarVolumen. */
+    private static final Set<String> TIPOS_LINEA_PRECIO_AJUSTABLE =
+            Set.of("producto", "bombeo", "servicio_adicional", "flete_vacio", "vacio_bombeo");
 
     /** Ajusta el volumen/cantidad (y por lo tanto el precioTotal) de UNA linea del pedido -- junta
      * de jefes 2026-11-05: "el cliente decide que en su ultima remision que aun va a salir necesita
@@ -378,10 +381,6 @@ public class PedidoService {
 
         if (!TIPOS_LINEA_VOLUMEN_AJUSTABLE.contains(linea.getTipoLinea())) {
             throw new IllegalArgumentException("No se puede ajustar el volumen de una linea tipo '" + linea.getTipoLinea() + "'");
-        }
-        if (request.getNuevoPrecioUnitario() != null && !TIPOS_LINEA_PRECIO_AJUSTABLE.contains(linea.getTipoLinea())) {
-            throw new IllegalArgumentException("El precio de una linea tipo '" + linea.getTipoLinea()
-                    + "' viene del catalogo y no se puede ajustar aqui -- solo 'flete_vacio'/'vacio_bombeo' lo permiten");
         }
         if (request.getNuevoVolumenM3().compareTo(linea.getVolumenEntregadoM3()) < 0) {
             throw new EstadoInvalidoException("El nuevo volumen (" + request.getNuevoVolumenM3()
