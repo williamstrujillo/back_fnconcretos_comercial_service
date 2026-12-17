@@ -101,6 +101,11 @@ public class CotizacionService {
 
     @Transactional(readOnly = true)
     public List<CotizacionResponse> listar(Long clienteId, String estatus, String q, Long plantaId, JwtPrincipal principal) {
+        return listar(clienteId, estatus, q, plantaId, null, null, principal);
+    }
+
+    public List<CotizacionResponse> listar(Long clienteId, String estatus, String q, Long plantaId,
+                                            String clienteNombre, LocalDate fecha, JwtPrincipal principal) {
         Specification<Cotizacion> spec = Specification.where(null);
 
         if (clienteId != null) {
@@ -115,6 +120,24 @@ public class CotizacionService {
         if (q != null && !q.isBlank()) {
             String like = "%" + q.toLowerCase() + "%";
             spec = spec.and((root, query, cb) -> cb.like(cb.lower(root.get("folio")), like));
+        }
+        // Busca por nombre de cliente -- tanto el registrado (cliente.nombre) como el de una
+        // cotizacion simple sin cliente dado de alta todavia (clienteNombreLibre). Pedido explicito
+        // del usuario (2026-12-17), como 2da forma de buscar en el buscador de "Nuevo pedido".
+        if (clienteNombre != null && !clienteNombre.isBlank()) {
+            String like = "%" + clienteNombre.toLowerCase() + "%";
+            spec = spec.and((root, query, cb) -> cb.or(
+                    cb.like(cb.lower(root.get("cliente").get("nombre")), like),
+                    cb.like(cb.lower(root.get("clienteNombreLibre")), like)));
+        }
+        // Busca por fecha en que se creo la cotizacion (createdAt, un dia completo). 3ra forma de
+        // buscar, mismo pedido.
+        if (fecha != null) {
+            LocalDateTime inicio = fecha.atStartOfDay();
+            LocalDateTime fin = fecha.plusDays(1).atStartOfDay();
+            spec = spec.and((root, query, cb) -> cb.and(
+                    cb.greaterThanOrEqualTo(root.get("createdAt"), inicio),
+                    cb.lessThan(root.get("createdAt"), fin)));
         }
         if (esAsesorComercial(principal)) {
             Long miAsesorId = miAsesor(principal).getId();
