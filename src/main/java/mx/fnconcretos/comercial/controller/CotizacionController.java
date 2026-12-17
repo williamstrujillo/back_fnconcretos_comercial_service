@@ -17,12 +17,14 @@ import mx.fnconcretos.comercial.dto.response.WhatsAppEnvioResponse;
 import mx.fnconcretos.comercial.security.JwtPrincipal;
 import mx.fnconcretos.comercial.service.BitacoraService;
 import mx.fnconcretos.comercial.service.CotizacionService;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @RestController
@@ -36,14 +38,17 @@ public class CotizacionController {
     private final BitacoraService bitacoraService;
 
     @GetMapping
-    @Operation(summary = "Buscar cotizaciones por cliente, estatus o folio (q, coincidencia parcial). Un Asesor "
-            + "Comercial solo ve las propias.")
+    @Operation(summary = "Buscar cotizaciones por cliente (id), estatus, folio (q, coincidencia parcial), "
+            + "nombre de cliente (clienteNombre, coincidencia parcial, incluye cotizaciones sin cliente registrado) "
+            + "o fecha de creacion (fecha, dia completo). Un Asesor Comercial solo ve las propias.")
     public List<CotizacionResponse> listar(@RequestParam(required = false) Long clienteId,
                                             @RequestParam(required = false) String estatus,
                                             @RequestParam(required = false) String q,
                                             @RequestParam(required = false) Long plantaId,
+                                            @RequestParam(required = false) String clienteNombre,
+                                            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fecha,
                                             @AuthenticationPrincipal JwtPrincipal principal) {
-        return cotizacionService.listar(clienteId, estatus, q, plantaId, principal);
+        return cotizacionService.listar(clienteId, estatus, q, plantaId, clienteNombre, fecha, principal);
     }
 
     @PostMapping
