@@ -730,9 +730,9 @@ public class PedidoService {
     private static final String ESTATUS_CANCELADO = "cancelado";
 
     /** Cancela un pedido -- pedido explicito del usuario (2026-12-02): el rol Ventas necesita poder
-     * cancelarlo sin pedirselo a Direccion, pero SOLO mientras operaciones-service no haya generado
-     * ninguna remision todavia (ver OperacionesClient.tieneRemisiones -- cuenta cualquier remision,
-     * incluida una ya cancelada: una vez generada ya comprometio un camion/receta de planta). */
+     * cancelarlo sin pedirselo a Direccion, pero SOLO mientras operaciones-service no tenga ninguna
+     * remision activa todavia (ver OperacionesClient.tieneRemisiones -- una remision cancelada no
+     * cuenta, nunca comprometio de verdad un camion/receta de planta). */
     @Transactional
     public PedidoResponse cancelar(Long id, CancelarPedidoRequest request, JwtPrincipal principal, String bearerToken) {
         Pedido pedido = buscarOFallar(id);

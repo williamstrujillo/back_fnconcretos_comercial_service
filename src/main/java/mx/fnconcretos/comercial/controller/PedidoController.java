@@ -126,9 +126,8 @@ public class PedidoController {
 
     @PatchMapping("/{id}/cancelar")
     @PreAuthorize("hasAuthority('pedidos.cancelar')")
-    @Operation(summary = "Cancelar un pedido -- solo mientras operaciones-service no le haya generado ninguna "
-            + "remision todavia (ni siquiera una ya cancelada: una vez generada ya comprometio un camion/receta "
-            + "de planta). 409 si ya tiene remisiones o si ya estaba cancelado.")
+    @Operation(summary = "Cancelar un pedido -- solo mientras operaciones-service no le tenga ninguna remision "
+            + "activa (una ya cancelada no cuenta). 409 si tiene alguna remision no cancelada, o si ya estaba cancelado.")
     public PedidoResponse cancelar(@PathVariable Long id, @RequestBody(required = false) CancelarPedidoRequest request,
                                     @AuthenticationPrincipal JwtPrincipal principal,
                                     @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {

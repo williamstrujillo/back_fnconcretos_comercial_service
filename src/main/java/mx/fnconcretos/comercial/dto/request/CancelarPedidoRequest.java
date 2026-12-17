@@ -7,9 +7,8 @@ import lombok.NoArgsConstructor;
 /**
  * Cancelar un pedido -- pedido explicito del usuario (2026-12-02): rol Ventas necesita poder
  * cancelar un pedido propio sin pedirselo a Direccion, pero SOLO mientras no tenga ninguna remision
- * generada (ver PedidoService.cancelar) -- una vez que operaciones-service ya genero una remision
- * (aunque no haya entregado nada todavia), cancelar queda fuera de alcance: ya hay un camion/receta
- * comprometidos.
+ * ACTIVA generada (ver PedidoService.cancelar) -- una remision cancelada no cuenta, nunca
+ * comprometio de verdad un camion/receta de planta.
  */
 @Data
 @NoArgsConstructor
