@@ -6,6 +6,7 @@ import mx.fnconcretos.comercial.client.FinanzasClient;
 import mx.fnconcretos.comercial.client.NotificacionClient;
 import mx.fnconcretos.comercial.client.OperacionesClient;
 import mx.fnconcretos.comercial.client.WhatsAppClient;
+import mx.fnconcretos.comercial.dto.request.CancelarPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.RegistrarEntregaRequest;
 import mx.fnconcretos.comercial.dto.response.PedidoResponse;
 import mx.fnconcretos.comercial.entity.Cliente;
@@ -17,6 +18,7 @@ import mx.fnconcretos.comercial.repository.ObraRepository;
 import mx.fnconcretos.comercial.repository.PedidoAutorizacionRepository;
 import mx.fnconcretos.comercial.repository.PedidoDetalleRepository;
 import mx.fnconcretos.comercial.repository.PedidoRepository;
+import mx.fnconcretos.comercial.security.JwtPrincipal;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -30,6 +32,8 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
 /** Cubre el fix del 2026-12-17: cancelar una remision que ya estaba "entregado" dejaba el pedido
@@ -86,6 +90,35 @@ class PedidoServiceTest {
         r.setRemisionId(remisionId);
         r.setPedidoDetalleId(detalleId);
         return r;
+    }
+
+    @Test
+    void cancelar_sinRemisionesActivas_ok() {
+        Pedido pedido = pedidoConEstatus("parcial", new BigDecimal("12.00"), new BigDecimal("0.00"));
+        when(pedidoRepository.findById(72L)).thenReturn(Optional.of(pedido));
+        when(pedidoRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(pedidoDetalleRepository.findByPedidoId(72L)).thenReturn(List.of());
+        when(operacionesClient.tieneRemisiones(anyLong(), anyString())).thenReturn(false);
+
+        CancelarPedidoRequest request = new CancelarPedidoRequest();
+        request.setMotivo("El cliente ya no lo necesita");
+        JwtPrincipal principal = new JwtPrincipal(1L, "jlopez", null, null, List.of());
+
+        PedidoResponse response = service.cancelar(72L, request, principal, "token");
+
+        assertThat(response.getEstatusGeneral()).isEqualTo("cancelado");
+    }
+
+    @Test
+    void cancelar_conRemisionActiva_rechazaConEstadoInvalido() {
+        Pedido pedido = pedidoConEstatus("parcial", new BigDecimal("12.00"), new BigDecimal("0.00"));
+        when(pedidoRepository.findById(72L)).thenReturn(Optional.of(pedido));
+        when(operacionesClient.tieneRemisiones(anyLong(), anyString())).thenReturn(true);
+
+        CancelarPedidoRequest request = new CancelarPedidoRequest();
+        JwtPrincipal principal = new JwtPrincipal(1L, "jlopez", null, null, List.of());
+
+        assertThatThrownBy(() -> service.cancelar(72L, request, principal, "token")).isInstanceOf(EstadoInvalidoException.class);
     }
 
     @Test

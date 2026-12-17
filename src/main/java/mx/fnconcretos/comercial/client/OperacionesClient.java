@@ -36,10 +36,12 @@ public class OperacionesClient {
         return respuesta != null ? respuesta.getToken() : null;
     }
 
-    /** true si el pedido ya tiene AL MENOS una remision generada en operaciones-service, sin importar
-     * su estatus (incluye "cancelada" -- una vez que se genero una remision ya hubo un camion/receta
-     * comprometidos, aunque despues se haya cancelado por error). Usado por PedidoService.cancelar
-     * para bloquear la cancelacion de un pedido que ya tuvo remisiones. */
+    /** true si el pedido ya tiene AL MENOS una remision generada en operaciones-service que no este
+     * cancelada. Una remision cancelada nunca comprometio de verdad un camion/receta de planta (ver
+     * RemisionService.cancelar en operaciones-service, que revierte inventario y el volumen
+     * entregado), asi que no cuenta para bloquear la cancelacion del pedido -- pedido explicito del
+     * usuario (2026-12-17), tras un caso real con 2 remisiones, ambas canceladas, donde el pedido no
+     * se dejaba cancelar. Usado por PedidoService.cancelar. */
     public boolean tieneRemisiones(Long pedidoId, String bearerToken) {
         List<RemisionMinima> remisiones = restClient.get()
                 .uri("/remisiones?pedidoId={pedidoId}", pedidoId)
@@ -47,7 +49,7 @@ public class OperacionesClient {
                 .retrieve()
                 .body(new ParameterizedTypeReference<List<RemisionMinima>>() {
                 });
-        return remisiones != null && !remisiones.isEmpty();
+        return remisiones != null && remisiones.stream().anyMatch(r -> !"cancelada".equals(r.getEstatus()));
     }
 
     @Data
@@ -59,5 +61,6 @@ public class OperacionesClient {
     @Data
     public static class RemisionMinima {
         private Long id;
+        private String estatus;
     }
 }
