@@ -296,6 +296,69 @@ public class PedidoService {
     }
 
     /**
+     * Llamado desde operaciones-service cuando se cancela una remision que ya estaba "entregado"
+     * (su volumen ya se habia acumulado via registrarEntrega -- cancelarla despues no la
+     * revertia, dejando el pedido con mas entregado de lo real). Resta el volumen y, si hiciera
+     * falta, regresa estatusGeneral de "completo" a "parcial" -- mismo criterio que ajustarVolumen.
+     * Nunca baja de 0 ni se bloquea por el estatus actual del pedido (a diferencia de
+     * registrarEntrega): cancelar una remision puede pasar en cualquier momento, incluso con el
+     * pedido ya "completo". Pedido explicito del usuario (2026-12-17).
+     */
+    @Transactional
+    public PedidoResponse revertirEntrega(Long id, RegistrarEntregaRequest request, String bearerToken) {
+        Pedido pedido = buscarOFallar(id);
+        if ("cancelado".equals(pedido.getEstatusGeneral())) {
+            throw new EstadoInvalidoException("El pedido " + id + " esta cancelado, no se puede revertir una entrega");
+        }
+
+        List<PedidoDetalle> lineasProducto = pedidoDetalleRepository.findByPedidoId(id).stream()
+                .filter(l -> "producto".equals(l.getTipoLinea()))
+                .toList();
+        if (lineasProducto.isEmpty()) {
+            revertirEntregaEnEncabezado(pedido, request.getMetrosEntregados());
+        } else {
+            PedidoDetalle linea = resolverLinea(lineasProducto, request);
+            BigDecimal totalLinea = linea.getVolumenEntregadoM3().subtract(request.getMetrosEntregados());
+            if (totalLinea.signum() < 0) {
+                totalLinea = BigDecimal.ZERO;
+            }
+            linea.setVolumenEntregadoM3(totalLinea);
+            linea.setVolumenPendienteM3(linea.getVolumenSolicitadoM3().subtract(totalLinea));
+            pedidoDetalleRepository.save(linea);
+
+            BigDecimal sumEntregado = lineasProducto.stream().map(PedidoDetalle::getVolumenEntregadoM3).reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal sumPendiente = lineasProducto.stream().map(PedidoDetalle::getVolumenPendienteM3).reduce(BigDecimal.ZERO, BigDecimal::add);
+            boolean todasLasLineasCompletas = lineasProducto.stream().allMatch(l -> l.getVolumenPendienteM3().signum() <= 0);
+
+            pedido.setVolumenEntregadoM3(sumEntregado);
+            pedido.setVolumenPendienteM3(sumPendiente);
+            if (ESTATUS_PERMITEN_ENTREGA.contains(pedido.getEstatusGeneral()) || "completo".equals(pedido.getEstatusGeneral())) {
+                pedido.setEstatusGeneral(todasLasLineasCompletas ? "completo" : "parcial");
+            }
+        }
+
+        Pedido guardado = pedidoRepository.save(pedido);
+
+        String descripcionReversion = "Se revirtio una entrega de " + request.getMetrosEntregados() + " m3 por cancelacion de remision"
+                + (request.getRemisionId() != null ? " (remision " + request.getRemisionId() + ")" : "");
+        bitacoraService.registrar("pedido", guardado.getId(), "entrega", descripcionReversion, null);
+
+        return toResponse(guardado);
+    }
+
+    private void revertirEntregaEnEncabezado(Pedido pedido, BigDecimal metrosEntregados) {
+        BigDecimal totalEntregado = pedido.getVolumenEntregadoM3().subtract(metrosEntregados);
+        if (totalEntregado.signum() < 0) {
+            totalEntregado = BigDecimal.ZERO;
+        }
+        pedido.setVolumenEntregadoM3(totalEntregado);
+        pedido.setVolumenPendienteM3(pedido.getVolumenSolicitadoM3().subtract(totalEntregado));
+        if (ESTATUS_PERMITEN_ENTREGA.contains(pedido.getEstatusGeneral()) || "completo".equals(pedido.getEstatusGeneral())) {
+            pedido.setEstatusGeneral(totalEntregado.compareTo(pedido.getVolumenSolicitadoM3()) >= 0 ? "completo" : "parcial");
+        }
+    }
+
+    /**
      * Llamado desde operaciones-service cuando se firma una remision de entrega.
      * Acumula el volumen entregado y avanza estatusGeneral a parcial/completo.
      */

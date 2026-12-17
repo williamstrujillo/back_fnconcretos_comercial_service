@@ -104,6 +104,15 @@ public class PedidoController {
         return pedidoService.registrarEntrega(id, request, authorization);
     }
 
+    @PatchMapping("/{id}/revertir-entrega")
+    @Operation(summary = "Restar el volumen entregado de una remision que se cancelo despues de haber quedado 'entregado' "
+            + "(regresa estatusGeneral de completo a parcial si hiciera falta). "
+            + "Uso interno: lo invoca operaciones-service al cancelar una remision, no pensado para llamarse desde la UI directamente.")
+    public PedidoResponse revertirEntrega(@PathVariable Long id, @Valid @RequestBody RegistrarEntregaRequest request,
+                                           @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
+        return pedidoService.revertirEntrega(id, request, authorization);
+    }
+
     @PatchMapping("/{id}/detalle/{detalleId}/ajustar-volumen")
     @PreAuthorize("hasAuthority('pedidos.ajustar_volumen')")
     @Operation(summary = "Ajustar el volumen (y por lo tanto el precioTotal) de una linea de producto del pedido -- "
