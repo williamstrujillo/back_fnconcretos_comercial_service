@@ -122,6 +122,42 @@ class PedidoServiceTest {
     }
 
     @Test
+    void recalcularTotales_preservaTasaDeIvaYCorrigeLaLineaDeIvaDesfasada() {
+        // Caso real (2026-12-18): la linea de producto ya se habia corregido a 7 m3 ($14,459.20),
+        // pero el header y la linea de IVA seguian reflejando un volumen historico mucho mayor
+        // (94 m3), ambos en la misma proporcion 16% -- preservar la TASA (no el monto crudo de la
+        // linea de IVA) corrige los dos a la vez.
+        Pedido pedido = pedidoConEstatus("parcial", new BigDecimal("12.00"), new BigDecimal("0.00"));
+        pedido.setSubtotal(new BigDecimal("194166.40"));
+        pedido.setIva(new BigDecimal("31066.62"));
+        pedido.setTotal(new BigDecimal("225233.02"));
+
+        PedidoDetalle lineaProducto = lineaProducto(17L, new BigDecimal("7.00"), new BigDecimal("0.00"));
+        lineaProducto.setPrecioTotal(new BigDecimal("14459.20"));
+        PedidoDetalle lineaIva = PedidoDetalle.builder()
+                .id(351L)
+                .tipoLinea("otro")
+                .descripcion("IVA (16.00%)")
+                .volumenSolicitadoM3(BigDecimal.ZERO)
+                .volumenEntregadoM3(BigDecimal.ZERO)
+                .precioTotal(new BigDecimal("31066.62"))
+                .build();
+
+        when(pedidoRepository.findById(72L)).thenReturn(Optional.of(pedido));
+        when(pedidoDetalleRepository.findByPedidoId(72L)).thenReturn(List.of(lineaProducto, lineaIva));
+        when(pedidoRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(pedidoDetalleRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        JwtPrincipal principal = new JwtPrincipal(1L, "jlopez", null, null, List.of());
+        PedidoResponse response = service.recalcularTotales(72L, principal);
+
+        assertThat(response.getSubtotal()).isEqualByComparingTo("14459.20");
+        assertThat(response.getIva()).isEqualByComparingTo("2313.47");
+        assertThat(response.getTotal()).isEqualByComparingTo("16772.67");
+        assertThat(lineaIva.getPrecioTotal()).isEqualByComparingTo("2313.47");
+    }
+
+    @Test
     void revertirEntrega_pedidoCompleto_restaVolumenYRegresaAParcial() {
         Pedido pedido = pedidoConEstatus("completo", new BigDecimal("68.00"), new BigDecimal("68.00"));
         PedidoDetalle linea = lineaProducto(139L, new BigDecimal("68.00"), new BigDecimal("68.00"));

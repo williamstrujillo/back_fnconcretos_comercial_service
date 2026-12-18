@@ -249,32 +249,40 @@ public class PedidoService {
 
     /**
      * Herramienta de correccion: recalcula subtotal/iva/total del header DESDE CERO, sumando el
-     * precioTotal real de las lineas actuales -- a diferencia de recalcularTotalesPorDeltaSubtotal
-     * (que ajusta el header existente por una diferencia, pensado para usarse junto con el cambio
-     * que la provoca), este no asume que el header de partida sea confiable. Pensado para pedidos
-     * que quedaron con el header desincronizado de sus lineas por el bug historico de cambiarProducto
-     * (hallazgo real, 2026-12-08: cambiarProducto nunca llamaba a recalcularTotalesPorDeltaSubtotal
-     * antes de este fix, asi que cualquier pedido donde se uso esa funcion antes del fix puede seguir
-     * con el header viejo aunque las lineas ya esten bien). No toca ninguna linea.
+     * precioTotal real de las lineas de producto/servicio actuales -- a diferencia de
+     * recalcularTotalesPorDeltaSubtotal (que ajusta el header existente por una diferencia, pensado
+     * para usarse junto con el cambio que la provoca), este no asume que el header de partida sea
+     * confiable. Pensado originalmente para pedidos con el header desincronizado de sus lineas por
+     * el bug historico de cambiarProducto (hallazgo real, 2026-12-08: cambiarProducto nunca llamaba
+     * a recalcularTotalesPorDeltaSubtotal antes de ese fix).
+     *
+     * El IVA se recalcula preservando la TASA (iva/subtotal) ya aplicada antes de este recalculo --
+     * nunca una tasa fija ni el precioTotal crudo que ya tuviera la linea de IVA -- y esa linea se
+     * reescribe para que coincida. Antes esta funcion confiaba en el precioTotal ya guardado de la
+     * linea de IVA; si esa linea TAMBIEN se habia desincronizado (no solo el header), el resultado
+     * seguia mal. Hallazgo real, 2026-12-18: un pedido con la linea de producto ya corregida a mano
+     * (via ajustarVolumen) pero la linea de IVA todavia reflejando el monto de un volumen historico
+     * mucho mayor -- este recalculo por si solo no lo arreglaba. Preservar la tasa en vez del monto
+     * funciona incluso en ese caso, porque la proporcion iva/subtotal (aunque ambos estuvieran mal)
+     * seguia siendo la tasa real.
      */
     @Transactional
     public PedidoResponse recalcularTotales(Long id, JwtPrincipal principal) {
         Pedido pedido = buscarOFallar(id);
         List<PedidoDetalle> lineas = pedidoDetalleRepository.findByPedidoId(id);
 
+        BigDecimal subtotalAnterior = pedido.getSubtotal() != null ? pedido.getSubtotal() : BigDecimal.ZERO;
+        BigDecimal totalAnterior = pedido.getTotal();
+        BigDecimal tasaIva = subtotalAnterior.signum() > 0 && pedido.getIva() != null
+                ? pedido.getIva().divide(subtotalAnterior, 6, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+
         BigDecimal nuevoSubtotal = lineas.stream()
                 .filter(l -> !esLineaIva(l))
                 .map(PedidoDetalle::getPrecioTotal)
                 .filter(p -> p != null)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal nuevoIva = lineas.stream()
-                .filter(PedidoService::esLineaIva)
-                .map(PedidoDetalle::getPrecioTotal)
-                .filter(p -> p != null)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        BigDecimal subtotalAnterior = pedido.getSubtotal();
-        BigDecimal totalAnterior = pedido.getTotal();
+        BigDecimal nuevoIva = nuevoSubtotal.multiply(tasaIva).setScale(2, RoundingMode.HALF_UP);
 
         pedido.setSubtotal(nuevoSubtotal);
         pedido.setIva(nuevoIva);
@@ -282,6 +290,16 @@ public class PedidoService {
         pedido.setActualizadoPorUsuario(principal != null ? principal.user() : null);
         pedido.setActualizadoEn(LocalDateTime.now());
         Pedido guardado = pedidoRepository.save(pedido);
+
+        lineas.stream()
+                .filter(PedidoService::esLineaIva)
+                .findFirst()
+                .ifPresent(ivaLinea -> {
+                    ivaLinea.setPrecioUnitarioBase(nuevoIva);
+                    ivaLinea.setPrecioUnitario(nuevoIva);
+                    ivaLinea.setPrecioTotal(nuevoIva);
+                    pedidoDetalleRepository.save(ivaLinea);
+                });
 
         bitacoraService.registrar("pedido", id, "recalculo_totales",
                 "Recalculo subtotal/total desde las lineas reales (antes: subtotal=" + subtotalAnterior + ", total=" + totalAnterior
