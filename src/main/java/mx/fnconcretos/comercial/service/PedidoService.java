@@ -14,13 +14,18 @@ import mx.fnconcretos.comercial.dto.request.CambiarObraPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarPlantaPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarProductoPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CancelarPedidoRequest;
+import mx.fnconcretos.comercial.dto.request.EnviarWhatsAppDestinatariosRequest;
 import mx.fnconcretos.comercial.dto.request.PedidoUpdateRequest;
 import mx.fnconcretos.comercial.dto.request.RegistrarEntregaRequest;
 import mx.fnconcretos.comercial.dto.response.AutorizacionResponse;
 import mx.fnconcretos.comercial.dto.response.AvancePedidoResponse;
 import mx.fnconcretos.comercial.dto.response.PedidoItemResponse;
 import mx.fnconcretos.comercial.dto.response.PedidoResponse;
+import mx.fnconcretos.comercial.dto.response.WhatsAppDestinatarioResultado;
+import mx.fnconcretos.comercial.dto.response.WhatsAppEnvioDestinatariosResponse;
 import mx.fnconcretos.comercial.dto.response.WhatsAppEnvioResponse;
+import mx.fnconcretos.comercial.entity.Cliente;
+import mx.fnconcretos.comercial.entity.ContactoCliente;
 import mx.fnconcretos.comercial.entity.Obra;
 import mx.fnconcretos.comercial.entity.Pedido;
 import mx.fnconcretos.comercial.entity.PedidoAutorizacion;
@@ -29,6 +34,7 @@ import mx.fnconcretos.comercial.exception.EstadoInvalidoException;
 import mx.fnconcretos.comercial.exception.ResourceNotFoundException;
 import mx.fnconcretos.comercial.entity.AsesorComercial;
 import mx.fnconcretos.comercial.repository.AsesorComercialRepository;
+import mx.fnconcretos.comercial.repository.ContactoClienteRepository;
 import mx.fnconcretos.comercial.repository.ObraRepository;
 import mx.fnconcretos.comercial.repository.PedidoAutorizacionRepository;
 import mx.fnconcretos.comercial.repository.PedidoDetalleRepository;
@@ -44,8 +50,11 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -70,6 +79,7 @@ public class PedidoService {
     private final AsesorComercialRepository asesorRepository;
     private final ObraRepository obraRepository;
     private final CatalogoClient catalogoClient;
+    private final ContactoClienteRepository contactoClienteRepository;
 
     @Transactional(readOnly = true)
     public List<PedidoResponse> listar(Long clienteId, String estatusGeneral, String q, Long plantaId, Long asesorId, JwtPrincipal principal) {
@@ -145,6 +155,71 @@ public class PedidoService {
                 List.of(pedido.getCliente().getNombre(), pedido.getFolio()), token);
 
         return WhatsAppEnvioResponse.builder().enviado(true).telefono(pedido.getCliente().getTelefono()).build();
+    }
+
+    /**
+     * Igual que {@link #enviarWhatsAppSeguimiento(Long, String)} pero a varios destinatarios a la
+     * vez: el cliente (incluirCliente) y/o contactos puntuales del cliente (contactoIds). Un
+     * destinatario sin telefono o que Meta rechace no aborta a los demas. Pedido explicito del
+     * usuario (2026-12-18).
+     */
+    @Transactional
+    public WhatsAppEnvioDestinatariosResponse enviarWhatsAppSeguimientoDestinatarios(Long id, EnviarWhatsAppDestinatariosRequest request,
+                                                                                      String bearerToken, JwtPrincipal principal) {
+        if (!request.isIncluirCliente() && (request.getContactoIds() == null || request.getContactoIds().isEmpty())) {
+            throw new IllegalArgumentException("Debes indicar al menos un destinatario (incluirCliente o contactoIds)");
+        }
+        Pedido pedido = buscarOFallar(id);
+        Cliente cliente = pedido.getCliente();
+        if (cliente == null) {
+            throw new EstadoInvalidoException("Este pedido no tiene cliente registrado");
+        }
+        List<ContactoCliente> contactos = resolverContactosDestinatarios(request.getContactoIds(), cliente.getId());
+
+        String token = operacionesClient.obtenerOCrearTokenSeguimiento(id, bearerToken);
+        List<String> parametros = List.of(cliente.getNombre(), pedido.getFolio());
+
+        List<WhatsAppDestinatarioResultado> resultados = new ArrayList<>();
+        Set<String> telefonosEnviados = new HashSet<>();
+        if (request.isIncluirCliente()) {
+            resultados.add(enviarConDedup(null, cliente.getTelefono(), "pedido_seguimiento", parametros, token, telefonosEnviados));
+        }
+        for (ContactoCliente contacto : contactos) {
+            resultados.add(enviarConDedup(contacto.getId(), contacto.getTelefono(), "pedido_seguimiento", parametros, token, telefonosEnviados));
+        }
+
+        bitacoraService.registrar("pedido", id, "envio",
+                "Envio el seguimiento del pedido por WhatsApp a " + resultados.size() + " destinatario(s): "
+                        + resultados.stream()
+                                .map(r -> (r.isEnviado() ? "" : "[FALLO] ") + (r.getTelefono() != null ? r.getTelefono() : "(sin telefono)"))
+                                .collect(Collectors.joining(", ")),
+                principal != null ? principal.user() : null);
+
+        return WhatsAppEnvioDestinatariosResponse.builder().resultados(resultados).build();
+    }
+
+    /** Valida que cada contactoId pertenezca al cliente del pedido -- 400 si no. */
+    private List<ContactoCliente> resolverContactosDestinatarios(List<Long> contactoIds, Long clienteId) {
+        if (contactoIds == null || contactoIds.isEmpty()) {
+            return List.of();
+        }
+        List<ContactoCliente> contactos = new ArrayList<>();
+        for (Long contactoId : contactoIds) {
+            ContactoCliente contacto = contactoClienteRepository.findByIdAndClienteId(contactoId, clienteId)
+                    .orElseThrow(() -> new IllegalArgumentException("El contacto " + contactoId + " no pertenece a este cliente"));
+            contactos.add(contacto);
+        }
+        return contactos;
+    }
+
+    private WhatsAppDestinatarioResultado enviarConDedup(Long contactoId, String telefono, String plantilla,
+            List<String> parametros, String parametroBoton, Set<String> telefonosEnviados) {
+        String normalizado = telefono == null ? null : telefono.replaceAll("\\D", "");
+        if (normalizado != null && !normalizado.isBlank() && !telefonosEnviados.add(normalizado)) {
+            return WhatsAppDestinatarioResultado.builder().contactoId(contactoId).telefono(telefono).enviado(false)
+                    .error("Numero duplicado -- ya se envio a este telefono en esta misma solicitud").build();
+        }
+        return whatsAppClient.enviarPlantillaSeguro(contactoId, telefono, plantilla, "es_MX", parametros, parametroBoton);
     }
 
     /** Estatus en los que el pedido todavia admite ajustes de logistica (fecha/horario de entrega,

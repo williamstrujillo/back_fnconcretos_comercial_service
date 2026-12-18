@@ -12,12 +12,15 @@ import mx.fnconcretos.comercial.dto.request.CotizacionItemRequest;
 import mx.fnconcretos.comercial.dto.request.CotizacionRequest;
 import mx.fnconcretos.comercial.dto.request.ConvertirPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.EstatusRequest;
+import mx.fnconcretos.comercial.dto.request.EnviarWhatsAppDestinatariosRequest;
 import mx.fnconcretos.comercial.dto.request.PedidoDirectoRequest;
 import mx.fnconcretos.comercial.dto.response.CondicionesSnapshotResponse;
 import mx.fnconcretos.comercial.dto.response.CotizacionItemResponse;
 import mx.fnconcretos.comercial.dto.response.CotizacionResponse;
 import mx.fnconcretos.comercial.dto.response.PedidoItemResponse;
 import mx.fnconcretos.comercial.dto.response.PedidoResponse;
+import mx.fnconcretos.comercial.dto.response.WhatsAppDestinatarioResultado;
+import mx.fnconcretos.comercial.dto.response.WhatsAppEnvioDestinatariosResponse;
 import mx.fnconcretos.comercial.dto.response.WhatsAppEnvioResponse;
 import mx.fnconcretos.comercial.entity.AsesorComercial;
 import mx.fnconcretos.comercial.entity.Cliente;
@@ -46,7 +49,11 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -270,6 +277,88 @@ public class CotizacionService {
         whatsAppClient.enviarPlantilla(cliente.getTelefono(), "cotizacion_lista", "es_MX", parametros, tokenCompartido);
 
         return WhatsAppEnvioResponse.builder().enviado(true).telefono(cliente.getTelefono()).build();
+    }
+
+    /**
+     * Igual que {@link #enviarWhatsApp(Long, String)} pero a varios destinatarios a la vez: el
+     * cliente (si incluirCliente) y/o contactos puntuales del cliente (contactoIds). Un destinatario
+     * sin telefono o que Meta rechace no aborta a los demas -- queda registrado en "resultados" con
+     * su propio error. Pedido explicito del usuario (2026-12-18).
+     */
+    @Transactional
+    public WhatsAppEnvioDestinatariosResponse enviarWhatsAppDestinatarios(Long id, EnviarWhatsAppDestinatariosRequest request,
+                                                                           String bearerToken, JwtPrincipal principal) {
+        if (!request.isIncluirCliente() && (request.getContactoIds() == null || request.getContactoIds().isEmpty())) {
+            throw new IllegalArgumentException("Debes indicar al menos un destinatario (incluirCliente o contactoIds)");
+        }
+        CotizacionResponse cotizacion = toResponse(buscarOFallar(id));
+        if (cotizacion.getClienteId() == null) {
+            throw new EstadoInvalidoException("Esta cotizacion es simple (cliente sin registrar todavia) -- da de alta al cliente real y vinculalo antes de mandarle WhatsApp");
+        }
+        Cliente cliente = clienteService.buscarOFallar(cotizacion.getClienteId());
+        List<ContactoCliente> contactos = resolverContactosDestinatarios(request.getContactoIds(), cliente.getId());
+
+        String tokenCompartido = cotizacionCompartidaService.obtenerOCrearToken(id, bearerToken).getToken();
+        List<String> parametros = List.of(
+                cotizacion.getClienteNombre() != null ? cotizacion.getClienteNombre() : cliente.getNombre(),
+                cotizacion.getFolio(),
+                formatearMonto(cotizacion.getMontoTotal()),
+                cotizacion.getAsesorNombre() != null ? cotizacion.getAsesorNombre() : "—"
+        );
+
+        List<WhatsAppDestinatarioResultado> resultados = enviarATodos(
+                request.isIncluirCliente(), cliente, contactos, "cotizacion_lista", parametros, tokenCompartido);
+
+        bitacoraService.registrar("cotizacion", id, "envio",
+                "Envio la cotizacion por WhatsApp a " + resultados.size() + " destinatario(s): " + resumenDestinatarios(resultados),
+                principal != null ? principal.user() : null);
+
+        return WhatsAppEnvioDestinatariosResponse.builder().resultados(resultados).build();
+    }
+
+    /** Valida que cada contactoId pertenezca al cliente del recurso que se esta enviando -- 400 si no. */
+    private List<ContactoCliente> resolverContactosDestinatarios(List<Long> contactoIds, Long clienteId) {
+        if (contactoIds == null || contactoIds.isEmpty()) {
+            return List.of();
+        }
+        List<ContactoCliente> contactos = new ArrayList<>();
+        for (Long contactoId : contactoIds) {
+            ContactoCliente contacto = contactoClienteRepository.findByIdAndClienteId(contactoId, clienteId)
+                    .orElseThrow(() -> new IllegalArgumentException("El contacto " + contactoId + " no pertenece a este cliente"));
+            contactos.add(contacto);
+        }
+        return contactos;
+    }
+
+    /** Envia a cliente (si aplica) + contactos, descartando numeros duplicados dentro de la misma
+     * solicitud (se marcan como no enviados con su propio error en vez de mandarse dos veces). */
+    private List<WhatsAppDestinatarioResultado> enviarATodos(boolean incluirCliente, Cliente cliente,
+            List<ContactoCliente> contactos, String plantilla, List<String> parametros, String parametroBoton) {
+        List<WhatsAppDestinatarioResultado> resultados = new ArrayList<>();
+        Set<String> telefonosEnviados = new HashSet<>();
+        if (incluirCliente) {
+            resultados.add(enviarConDedup(null, cliente.getTelefono(), plantilla, parametros, parametroBoton, telefonosEnviados));
+        }
+        for (ContactoCliente contacto : contactos) {
+            resultados.add(enviarConDedup(contacto.getId(), contacto.getTelefono(), plantilla, parametros, parametroBoton, telefonosEnviados));
+        }
+        return resultados;
+    }
+
+    private WhatsAppDestinatarioResultado enviarConDedup(Long contactoId, String telefono, String plantilla,
+            List<String> parametros, String parametroBoton, Set<String> telefonosEnviados) {
+        String normalizado = telefono == null ? null : telefono.replaceAll("\\D", "");
+        if (normalizado != null && !normalizado.isBlank() && !telefonosEnviados.add(normalizado)) {
+            return WhatsAppDestinatarioResultado.builder().contactoId(contactoId).telefono(telefono).enviado(false)
+                    .error("Numero duplicado -- ya se envio a este telefono en esta misma solicitud").build();
+        }
+        return whatsAppClient.enviarPlantillaSeguro(contactoId, telefono, plantilla, "es_MX", parametros, parametroBoton);
+    }
+
+    private String resumenDestinatarios(List<WhatsAppDestinatarioResultado> resultados) {
+        return resultados.stream()
+                .map(r -> (r.isEnviado() ? "" : "[FALLO] ") + (r.getTelefono() != null ? r.getTelefono() : "(sin telefono)"))
+                .collect(Collectors.joining(", "));
     }
 
     private String formatearMonto(BigDecimal monto) {
