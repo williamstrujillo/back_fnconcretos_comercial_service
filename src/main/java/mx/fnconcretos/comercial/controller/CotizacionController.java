@@ -8,11 +8,13 @@ import lombok.RequiredArgsConstructor;
 import mx.fnconcretos.comercial.dto.request.ConvertirPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CorregirMargenCotizacionRequest;
 import mx.fnconcretos.comercial.dto.request.CotizacionRequest;
+import mx.fnconcretos.comercial.dto.request.EnviarWhatsAppDestinatariosRequest;
 import mx.fnconcretos.comercial.dto.request.EstatusRequest;
 import mx.fnconcretos.comercial.dto.response.BitacoraEventoResponse;
 import mx.fnconcretos.comercial.dto.response.CotizacionResponse;
 import mx.fnconcretos.comercial.dto.response.EnUsoResponse;
 import mx.fnconcretos.comercial.dto.response.PedidoResponse;
+import mx.fnconcretos.comercial.dto.response.WhatsAppEnvioDestinatariosResponse;
 import mx.fnconcretos.comercial.dto.response.WhatsAppEnvioResponse;
 import mx.fnconcretos.comercial.security.JwtPrincipal;
 import mx.fnconcretos.comercial.service.BitacoraService;
@@ -112,6 +114,18 @@ public class CotizacionController {
     @Operation(summary = "Notificar al cliente por WhatsApp que su cotizacion esta lista (plantilla aprobada 'cotizacion_lista'), con boton al link publico de la cotizacion")
     public WhatsAppEnvioResponse enviarWhatsApp(@PathVariable Long id, @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
         return cotizacionService.enviarWhatsApp(id, authorization);
+    }
+
+    @PostMapping("/{id}/enviar-whatsapp/destinatarios")
+    @Operation(summary = "Igual que /enviar-whatsapp pero a varios destinatarios a la vez: el cliente (incluirCliente) "
+            + "y/o contactos puntuales del cliente (contactoIds) -- 400 si no hay ningun destinatario o un contactoId "
+            + "no pertenece a este cliente. Un destinatario individual sin telefono o rechazado por Meta no aborta a "
+            + "los demas (ver 'resultados' en la respuesta).")
+    public WhatsAppEnvioDestinatariosResponse enviarWhatsAppDestinatarios(@PathVariable Long id,
+                                                                           @RequestBody EnviarWhatsAppDestinatariosRequest request,
+                                                                           @AuthenticationPrincipal JwtPrincipal principal,
+                                                                           @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
+        return cotizacionService.enviarWhatsAppDestinatarios(id, request, authorization, principal);
     }
 
     @GetMapping("/{id}/bitacora")

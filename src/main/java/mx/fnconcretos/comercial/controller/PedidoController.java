@@ -11,12 +11,14 @@ import mx.fnconcretos.comercial.dto.request.CambiarObraPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarPlantaPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CambiarProductoPedidoRequest;
 import mx.fnconcretos.comercial.dto.request.CancelarPedidoRequest;
+import mx.fnconcretos.comercial.dto.request.EnviarWhatsAppDestinatariosRequest;
 import mx.fnconcretos.comercial.dto.request.PedidoDirectoRequest;
 import mx.fnconcretos.comercial.dto.request.PedidoUpdateRequest;
 import mx.fnconcretos.comercial.dto.request.RegistrarEntregaRequest;
 import mx.fnconcretos.comercial.dto.response.AvancePedidoResponse;
 import mx.fnconcretos.comercial.dto.response.BitacoraEventoResponse;
 import mx.fnconcretos.comercial.dto.response.PedidoResponse;
+import mx.fnconcretos.comercial.dto.response.WhatsAppEnvioDestinatariosResponse;
 import mx.fnconcretos.comercial.dto.response.WhatsAppEnvioResponse;
 import mx.fnconcretos.comercial.security.JwtPrincipal;
 import mx.fnconcretos.comercial.service.BitacoraService;
@@ -201,6 +203,18 @@ public class PedidoController {
                     + "el envio (plantilla pendiente de aprobacion, numero no autorizado, etc).")
     public WhatsAppEnvioResponse enviarWhatsAppSeguimiento(@PathVariable Long id, @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
         return pedidoService.enviarWhatsAppSeguimiento(id, authorization);
+    }
+
+    @PostMapping("/{id}/enviar-whatsapp-seguimiento/destinatarios")
+    @Operation(summary = "Igual que /enviar-whatsapp-seguimiento pero a varios destinatarios a la vez: el cliente "
+            + "(incluirCliente) y/o contactos puntuales del cliente (contactoIds) -- 400 si no hay ningun "
+            + "destinatario o un contactoId no pertenece a este cliente. Un destinatario individual sin telefono o "
+            + "rechazado por Meta no aborta a los demas (ver 'resultados' en la respuesta).")
+    public WhatsAppEnvioDestinatariosResponse enviarWhatsAppSeguimientoDestinatarios(@PathVariable Long id,
+                                                                                      @RequestBody EnviarWhatsAppDestinatariosRequest request,
+                                                                                      @AuthenticationPrincipal JwtPrincipal principal,
+                                                                                      @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
+        return pedidoService.enviarWhatsAppSeguimientoDestinatarios(id, request, authorization, principal);
     }
 
     @GetMapping("/{id}/bitacora")

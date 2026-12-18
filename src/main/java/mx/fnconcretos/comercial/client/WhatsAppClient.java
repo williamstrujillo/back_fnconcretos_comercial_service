@@ -3,6 +3,7 @@ package mx.fnconcretos.comercial.client;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import mx.fnconcretos.comercial.dto.response.WhatsAppDestinatarioResultado;
 import mx.fnconcretos.comercial.exception.EstadoInvalidoException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -151,6 +152,29 @@ public class WhatsAppClient {
             String mensaje = extraerMensajeMeta(e.getResponseBodyAsString());
             log.warn("WhatsApp rechazo el envio a {} (plantilla {}): {}", telefonoDestino, nombrePlantilla, mensaje);
             throw new EstadoInvalidoException("No se pudo enviar el WhatsApp: " + mensaje);
+        }
+    }
+
+    /**
+     * Igual que {@link #enviarPlantilla(String, String, String, List, String)} pero para envios a
+     * multiples destinatarios (cliente + contactos) -- nunca lanza: si falla (sin telefono, Meta
+     * rechaza, credenciales no configuradas), el error queda en el resultado para que los demas
+     * destinatarios de la lista se sigan intentando en vez de abortar toda la solicitud.
+     */
+    public WhatsAppDestinatarioResultado enviarPlantillaSeguro(Long contactoId, String telefono, String nombrePlantilla,
+                                                                 String idiomaCodigo, List<String> parametros, String parametroBoton) {
+        if (telefono == null || telefono.isBlank()) {
+            return WhatsAppDestinatarioResultado.builder()
+                    .contactoId(contactoId).telefono(telefono).enviado(false)
+                    .error("Sin telefono registrado").build();
+        }
+        try {
+            enviarPlantilla(telefono, nombrePlantilla, idiomaCodigo, parametros, parametroBoton);
+            return WhatsAppDestinatarioResultado.builder().contactoId(contactoId).telefono(telefono).enviado(true).build();
+        } catch (Exception e) {
+            return WhatsAppDestinatarioResultado.builder()
+                    .contactoId(contactoId).telefono(telefono).enviado(false)
+                    .error(e.getMessage()).build();
         }
     }
 
