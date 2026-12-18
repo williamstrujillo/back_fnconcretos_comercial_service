@@ -37,11 +37,15 @@ public class OperacionesClient {
     }
 
     /** true si el pedido ya tiene AL MENOS una remision generada en operaciones-service que no este
-     * cancelada. Una remision cancelada nunca comprometio de verdad un camion/receta de planta (ver
-     * RemisionService.cancelar en operaciones-service, que revierte inventario y el volumen
-     * entregado), asi que no cuenta para bloquear la cancelacion del pedido -- pedido explicito del
-     * usuario (2026-12-17), tras un caso real con 2 remisiones, ambas canceladas, donde el pedido no
-     * se dejaba cancelar. Usado por PedidoService.cancelar. */
+     * cancelada ni con_incidencia. Una remision cancelada nunca comprometio de verdad un
+     * camion/receta de planta (ver RemisionService.cancelar en operaciones-service, que revierte
+     * inventario y el volumen entregado), asi que no cuenta para bloquear la cancelacion del pedido
+     * -- pedido explicito del usuario (2026-12-17), tras un caso real con 2 remisiones, ambas
+     * canceladas, donde el pedido no se dejaba cancelar. Una remision con_incidencia tampoco cuenta
+     * (2026-12-18): nunca se entrego de verdad al cliente -- en operaciones-service ese estatus es
+     * terminal (no se puede cancelar ni revertir desde ahi si ya habia llegado a "entregado" antes
+     * del incidente), asi que exigir cancelarla primero dejaria el pedido sin forma de cerrarse.
+     * Usado por PedidoService.cancelar. */
     public boolean tieneRemisiones(Long pedidoId, String bearerToken) {
         List<RemisionMinima> remisiones = restClient.get()
                 .uri("/remisiones?pedidoId={pedidoId}", pedidoId)
@@ -49,7 +53,8 @@ public class OperacionesClient {
                 .retrieve()
                 .body(new ParameterizedTypeReference<List<RemisionMinima>>() {
                 });
-        return remisiones != null && remisiones.stream().anyMatch(r -> !"cancelada".equals(r.getEstatus()));
+        return remisiones != null && remisiones.stream()
+                .anyMatch(r -> !"cancelada".equals(r.getEstatus()) && !"con_incidencia".equals(r.getEstatus()));
     }
 
     @Data
